@@ -246,7 +246,7 @@ session.
 aws-lc), `ring` (also HKDF and random nonces), `tokio` (`rt`, `net`, `time`, `sync`), `socket2`
 (already in quinn's graph). Together, 27 crates not already in the graph (*measured*), the largest
 addition so far, which plan §4.3 accepted for QUIC. New licenses: ISC (ring, untrusted,
-rustls-webpki) and BSD-3-Clause (subtle), both GPL-compatible. Each becomes a named exception in
+rustls-webpki) and BSD-3-Clause (subtle), both permissive. Each becomes a named exception in
 `deny.toml`, not a global allowance. ring builds C and assembly with the container's compiler.
 
 ## Testing

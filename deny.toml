@@ -21,14 +21,14 @@ wildcards = "deny"
 unknown-registry = "deny"
 unknown-git = "deny"
 
-# libFuzzer's own C++ sources, bundled by libfuzzer-sys, are under NCSA (permissive, GPL-compatible).
+# libFuzzer's own C++ sources, bundled by libfuzzer-sys, are under NCSA (permissive).
 # Fuzz builds only; nothing shipped links it. See docs/dependencies.md.
 [[licenses.exceptions]]
 crate = "libfuzzer-sys"
 allow = ["NCSA"]
 
 # Build-time only, through gtk-rs's build scripts and macros: proc-macro2's Unicode tables are under
-# Unicode-3.0 (permissive, GPL-compatible); system-deps' cfg-expr uses target-lexicon, Apache-2.0
+# Unicode-3.0 (permissive); system-deps' cfg-expr uses target-lexicon, Apache-2.0
 # with LLVM's exception, which only adds permissions. Neither is in a shipped binary's code.
 [[licenses.exceptions]]
 crate = "unicode-ident"
@@ -39,7 +39,7 @@ crate = "target-lexicon"
 allow = ["Apache-2.0 WITH LLVM-exception"]
 
 # The link's TLS (docs/link.md, "Dependencies this adds"): ring and the crates around it are under
-# ISC, and subtle under BSD-3-Clause; both permissive and GPL-compatible. Named here, crate by
+# ISC, and subtle under BSD-3-Clause; both permissive. Named here, crate by
 # crate, rather than allowed for the whole graph.
 [[licenses.exceptions]]
 crate = "ring"

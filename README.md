@@ -141,4 +141,4 @@ fails while it is out of date). `tools/publish` releases a commit the gate passe
 
 ## License
 
-[GNU General Public License v3.0](LICENSE).
+[MIT](LICENSE). Releases before 2026-12-21 were published under GPL-3.0-or-later.

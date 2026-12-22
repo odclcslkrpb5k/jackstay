@@ -879,8 +879,27 @@ fn pairing_an_existing_peer_again_keeps_its_session() {
     a.knows(&b);
     b.knows(&a);
     let (mut la, mut lb) = (a.start(), b.start());
-    la.peer_in(b.key, PeerState::Connected, SOON);
+    let mut kept = la.peer_in(b.key, PeerState::Connected, SOON).connects;
     lb.peer_in(a.key, PeerState::Connected, SOON);
+    // Both dial at start, so a machine may keep one session and then the other (as in
+    // both_machines_dialing_at_once_settle_on_one_session_that_stays): 3 of 40 runs did,
+    // 2026-12-21. Settled once the count holds for a second.
+    let settled = Instant::now() + SOON;
+    'settle: loop {
+        let quiet = Instant::now() + Duration::from_secs(1);
+        while let Ok(e) = la.events.recv_timeout(quiet.saturating_duration_since(Instant::now())) {
+            if let Event::Status(s) = e
+                && let Some(p) = s.peers.iter().find(|p| p.key == b.key)
+                && p.connects != kept
+            {
+                kept = p.connects;
+                assert!(Instant::now() < settled, "never settled: {s:?}");
+                continue 'settle;
+            }
+        }
+        break;
+    }
+    assert!(matches!(kept, 1 | 2), "{kept} sessions kept before pairing");
     pair_both(&mut la, &a, &mut lb, &b);
     la.handle.confirm(true);
     lb.handle.confirm(true);
@@ -889,7 +908,7 @@ fn pairing_an_existing_peer_again_keeps_its_session() {
         if let Event::Status(s) = e
             && let Some(p) = s.peers.iter().find(|p| p.key == b.key)
         {
-            assert_eq!((p.state, p.connects), (PeerState::Connected, 1), "{s:?}");
+            assert_eq!((p.state, p.connects), (PeerState::Connected, kept), "{s:?}");
         }
     };
     la.wait(SOON, "paired", |e| {
