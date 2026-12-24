@@ -128,8 +128,9 @@ for f in "${fuzz[@]}"; do
   step "dependencies (cargo-deny, fuzz targets, ${f%/Cargo.toml})" \
     cargo deny --manifest-path "$f" --config deny.toml --locked check
 done
-# After cargo-deny: a plant that adds a dependency changes the notices too, and must be refused for
-# the dependency itself.
+# After cargo-deny: a plant that adds a dependency changes the ledger and the notices too, and must
+# be refused for the dependency itself.
+step "dependency ledger" tools/ledger
 step "third-party notices" tools/third-party --check
 # Every test binary, past a failing one: a flaky test elsewhere then cannot hide a real failure
 # (a planted one, in prove-checks: CI, 2026-10-30). The daemon's own last: they take four of the

@@ -108,6 +108,28 @@ plant_stale_third_party_notices() {
 plant_empty_fuzz_corpus() {
   rm -f crates/proto/fuzz/corpus/link/*
 }
+# The dependency ledger (tools/ledger): a crate with no row; a pin moved without the row reviewed
+# again; `unsafe` the row does not admit; a review taken away; a row for a crate gone.
+plant_ledger_row_missing() {
+  # shellcheck disable=SC2016 # backticks are Markdown in the ledger, not an expansion
+  sed -i '/ledger:shipped begin/,/ledger:shipped end/{/^| `x11rb` | 0\.14\.0 |/d}' docs/dependencies.md
+}
+plant_ledger_version_moved() {
+  # shellcheck disable=SC2016 # backticks are Markdown in the ledger, not an expansion
+  sed -i '/ledger:shipped begin/,/ledger:shipped end/s/^| `rustix` | 1\.1\.6 |/| `rustix` | 1.1.5 |/' docs/dependencies.md
+}
+plant_ledger_unsafe_understated() {
+  # shellcheck disable=SC2016 # backticks are Markdown in the ledger, not an expansion
+  sed -i -E 's/^(\| `ring` \| 0\.17\.14 \| )[0-9]+ /\10 /' docs/dependencies.md
+}
+plant_ledger_review_missing() {
+  # shellcheck disable=SC2016 # backticks are Markdown in the ledger, not an expansion
+  sed -i -E 's/^(\| `seccompiler` \| 0\.5\.0 \| [0-9]+ \| [^|]+ \| [^|]+ \| ).*$/\1 |/' docs/dependencies.md
+}
+plant_ledger_stale_row() {
+  # shellcheck disable=SC2016 # backticks are Markdown in the ledger, not an expansion
+  sed -i 's/^<!-- ledger:other end -->$/| `left-pad` | 1.0.0 | tests |\n&/' docs/dependencies.md
+}
 
 # The plants that run tests (failing_test, empty_fuzz_corpus, empty_store_fuzz_corpus, and
 # failing_daemon_test, which runs all of them) sit at indices 10, 13, 15 and 16, so
@@ -136,6 +158,11 @@ plants=(
   "advisory_in_dev_dependency|dependencies (cargo-deny, whole graph)|RUSTSEC-2020-0071"
   "disallowed_license_in_dev_dependency|dependencies (cargo-deny, whole graph)|license = \"MPL-2.0\""
   "stale_third_party_notices|third-party notices|THIRD-PARTY-NOTICES.md is out of date"
+  "ledger_row_missing|dependency ledger|x11rb 0\.14\.0 has no row in the shipped ledger"
+  "ledger_version_moved|dependency ledger|rustix 1\.1\.5 is not in the shipped graph"
+  "ledger_unsafe_understated|dependency ledger|ring 0\.17\.14 says \"0\", measured \"[1-9][0-9]*\""
+  "ledger_review_missing|dependency ledger|seccompiler 0\.5\.0 has unsafe, build-time or native code and no review"
+  "ledger_stale_row|dependency ledger|left-pad 1\.0\.0 is not in the other graph"
 )
 
 shard=""

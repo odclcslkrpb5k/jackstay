@@ -18,7 +18,9 @@ proposals, never edit it.
   `tools/prove-checks` plants a bug per control and asserts the gate fails at that step.
 - **TC-9** `./dev <cmd>` runs anything in the pinned container; a workstation needs only Docker.
 - **TC-3** `Cargo.lock` committed, every check `--locked`, exact `=` versions.
-- **TC-7** `docs/dependencies.md` justifies each crate.
+- **TC-7** `docs/dependencies.md` justifies each crate; its ledger, checked by `tools/ledger`, has a
+  row for every crate in the graph by name and version, with a review of any `unsafe`, build-time
+  or native code. Plan for joining the paranoid family: [`docs/family.md`](docs/family.md).
 - **CP-1, LN-1** `[workspace.lints]`: `unsafe_code = "forbid"`, clippy `pedantic`; `-D warnings`.
   A member gets them only with `[lints] workspace = true`, which the gate enforces.
 - **ER-2, decoders** Crates that decode untrusted bytes deny `indexing_slicing`,

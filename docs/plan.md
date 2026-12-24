@@ -538,7 +538,7 @@ usable on its own, and each target's main control exists before the owner depend
 | M3 | Link | Pairing, QUIC session, reconnect, heartbeat, two-machine harness (docs/link.md) |
 | M4 | Input sharing | §5.3 working; latency acceptance on the owner's LAN. **Dogfood:** the owner runs Jackstay instead of Synergy for input (Synergy stays installed as the fallback), with Synergy's clipboard sharing missed for the duration. **Done 2026-11-12:** the owner ran Jackstay on athena and xiphos for at least two weeks without Synergy, reported flawless (docs/input.md) |
 | M5 | Clipboard sharing | §5.4 working; `proto` adopts `clip`'s lossless Latin-1 `TargetName` (up to 4096 bytes, u16 length on the wire) in place of its ASCII-only one, and the fuzz corpus is regrown (moved from M3: nothing sends an `Announce` before this); the owner uninstalls Synergy. **Done 2026-11-12** (docs/sharing.md; the owner runs without Synergy, as M4) |
-| M6 | Hardening and packaging | Soak test passing, fuzzing in CI, a `.deb`. Fuzzing in CI done. Releases installed by `install.sh` piped from curl, as the owner's other projects are (2026-11-12): the owner's laptop, flapper, runs the clipboard manager alone |
+| M6 | Hardening and packaging | Soak test passing, fuzzing in CI, a `.deb`. Fuzzing in CI done. Releases installed by `install.sh` piped from curl, as the owner's other projects are (2026-11-12): the owner's laptop, flapper, runs the clipboard manager alone. Joining the paranoid family (2026-12-23): [docs/family.md](family.md) |
 
 Input sharing comes before clipboard sharing because §5.4 takes ownership on Jackstay's own pointer
 arrival, which needs Jackstay's input sharing. While Synergy still moves the pointer there is no

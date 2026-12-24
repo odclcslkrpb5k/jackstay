@@ -136,7 +136,8 @@ The only requirement is Docker. `./dev <command>` runs a command in the pinned d
 container (Ubuntu 26.04, Rust 1.99.1), for example `./dev cargo build`. `./check` is the one gate,
 the same one CI runs; `./dev tools/prove-checks` shows each of its checks catching a planted bug.
 `./dev tools/third-party` writes `THIRD-PARTY-NOTICES.md` when the dependencies change (the gate
-fails while it is out of date). `tools/publish` releases a commit the gate passed and that is on
+fails while it is out of date). `./dev tools/ledger --write` rewrites the dependency ledger in
+`docs/dependencies.md`; a new crate or version needs its row reviewed before the gate passes. `tools/publish` releases a commit the gate passed and that is on
 `main`.
 
 ## License

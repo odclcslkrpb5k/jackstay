@@ -1,0 +1,224 @@
+#!/usr/bin/env perl
+# The dependency ledger (docs/family.md, slice 1; TC-7): every third-party crate in the graph has a
+# row in docs/dependencies.md, keyed by name and version, and the rows of the crates the programs
+# are built with say what the gate measured of each: its `unsafe` sites, what it runs at build
+# time, and the native code it builds or links. A crate that has any of them needs a review in its
+# row, and a new version is a new row, so a pin change fails until it is reviewed again.
+#
+#   ./dev tools/ledger           check the ledger against the graph (the gate)
+#   ./dev tools/ledger --write   rewrite the tables from the graph, keeping each review whose crate
+#                                and version are unchanged; new rows have an empty review
+#
+# The shipped graph: what jackstayd, jackstay and jackstay-ui are built with on x86_64 Linux,
+# normal and build dependencies and proc macros (`cargo tree -e normal,build`). The other graph:
+# the workspace's dev-dependencies and the fuzz crates' lockfiles, listed without the review, since
+# nothing shipped links them.
+#
+# Measured by a text scan, whose limits docs/dependencies.md states: every `.rs` file in the
+# package but its tests, benches and examples, with comments, strings and character literals
+# removed, counting the word `unsafe`. It cannot see code generated at build time, nor which
+# features or cfgs compile what it finds; the review says those.
+use strict;
+use utf8;
+use warnings;
+use JSON::PP;
+use File::Find;
+use File::Basename qw(dirname);
+
+chdir(dirname($0) . '/..') or die "cannot reach the repository: $!\n";
+my $doc = 'docs/dependencies.md';
+my $mode = shift(@ARGV) // '';
+die "usage: tools/ledger [--write]\n" if @ARGV || ($mode ne '' && $mode ne '--write');
+die "run in the dev container: ./dev tools/ledger\n" unless ($ENV{JACKSTAY_DEV_CONTAINER} // '') eq '1';
+my $target = 'x86_64-unknown-linux-gnu';
+
+sub run {
+  my @cmd = @_;
+  open(my $fh, '-|', @cmd) or die "cannot run @cmd: $!\n";
+  local $/;
+  my $out = <$fh>;
+  close($fh) or die "@cmd failed (" . ($? >> 8) . ")\n";
+  return $out // '';
+}
+
+# "name version" of each third-party crate a `cargo tree` lists; the workspace's own (paths) left
+# out.
+sub tree {
+  my %set;
+  for (split /\n/, run('cargo', 'tree', '--locked', '--target', $target, '--prefix', 'none',
+      '--format', '{p}', @_)) {
+    s/ \(\*\)$//;
+    next if $_ eq '' || / \(\//;
+    my ($name, $version) = /^(\S+) v(\S+)/ or die "cannot read cargo tree's line: $_\n";
+    $set{"$name $version"} = 1;
+  }
+  return \%set;
+}
+
+run('cargo', 'fetch', '--locked', '--quiet');
+my $shipped = tree('-e', 'normal,build', '-p', 'jackstayd', '-p', 'jackstay', '-p', 'jackstay-ui');
+die "cargo tree listed no shipped crates\n" unless %$shipped;
+my %where;
+for (keys %{ tree('-e', 'normal,build,dev', '--workspace') }) {
+  push @{ $where{$_} }, 'tests' unless $shipped->{$_};
+}
+my %packages;
+my @fuzz = sort glob('crates/*/fuzz/Cargo.toml');
+die "no fuzz crates found\n" unless @fuzz;
+for my $manifest (@fuzz) {
+  run('cargo', 'fetch', '--locked', '--quiet', '--manifest-path', $manifest);
+  my ($crate) = $manifest =~ m{^crates/([^/]+)/fuzz/};
+  for (keys %{ tree('-e', 'normal,build,dev', '--manifest-path', $manifest) }) {
+    push @{ $where{$_} }, "fuzz ($crate)" unless $shipped->{$_};
+  }
+  index_packages($manifest);
+}
+index_packages('Cargo.toml');
+
+# Where each package's files are, from cargo's own metadata (registry and git sources alike).
+sub index_packages {
+  my ($manifest) = @_;
+  my $meta = decode_json(run('cargo', 'metadata', '--format-version', '1', '--locked',
+    '--filter-platform', $target, '--manifest-path', $manifest));
+  for my $p (@{ $meta->{packages} }) {
+    next unless defined $p->{source};
+    $packages{"$p->{name} $p->{version}"} //= $p;
+  }
+}
+
+# The word `unsafe`, outside comments (nested block comments too), strings (raw and byte strings
+# too) and character literals, in a file's text.
+my $bc; $bc = qr{/\*(?:[^/*]++|/(?!\*)|\*(?!/)|(??{$bc}))*+\*/}s;
+sub unsafe_sites {
+  my ($text) = @_;
+  my $n = 0;
+  while ($text =~ m{
+      (//[^\n]*)
+    | ($bc)
+    | (b?r(\#*)".*?"\4)
+    | (b?"(?:[^"\\]++|\\.)*+")
+    | (b?'(?:[^'\\\n]|\\[^\n]{1,10}?)')
+    | \b(unsafe)\b
+    }gsx) {
+    $n++ if defined $7;
+  }
+  return $n;
+}
+
+sub measure {
+  my ($p) = @_;
+  my $dir = dirname($p->{manifest_path});
+  my ($sites, $native) = (0, 0);
+  find({ no_chdir => 1, wanted => sub {
+    return if $File::Find::name eq $dir;
+    my $rel = substr($File::Find::name, length($dir) + 1);
+    if (-d $_ && $rel =~ m{^(?:tests|benches|examples|target)$}) { $File::Find::prune = 1; return }
+    return unless -f $_;
+    if (/\.rs$/) {
+      open(my $fh, '<:raw', $_) or die "cannot read $_: $!\n";
+      local $/;
+      $sites += unsafe_sites(<$fh>);
+    } elsif (/\.(?:c|cc|cpp|cxx|S|s|asm)$/) {
+      $native = 1;
+    }
+  } }, $dir);
+  my %kinds = map { $_ => 1 } map { @{ $_->{kind} } } @{ $p->{targets} };
+  my @build = (($kinds{'custom-build'} ? 'build script' : ()), ($kinds{'proc-macro'} ? 'proc macro' : ()));
+  my @code = (($native ? 'builds C or assembly' : ()), (defined $p->{links} ? "links `$p->{links}`" : ()));
+  return ($sites, @build ? join(', ', @build) : '—', @code ? join(', ', @code) : '—');
+}
+
+# The rows the graph needs, each with its measured columns.
+my %want;
+for my $key (sort keys %$shipped) {
+  my $p = $packages{$key} or die "no package found for $key\n";
+  my ($sites, $build, $native) = measure($p);
+  $want{shipped}{$key} = [$sites, $build, $native];
+}
+for my $key (sort keys %where) {
+  $want{other}{$key} = [join(', ', do { my %s; grep { !$s{$_}++ } sort @{ $where{$key} } })];
+}
+
+# The tables as they are.
+open(my $in, '<:encoding(UTF-8)', $doc) or die "cannot read $doc: $!\n";
+my @lines = <$in>;
+close($in);
+my (%have, %span, $table);
+for my $i (0 .. $#lines) {
+  if ($lines[$i] =~ /^<!-- ledger:(shipped|other) (begin|end) -->$/) {
+    if ($2 eq 'begin') { $table = $1; $span{$1}[0] = $i } else { $span{$1}[1] = $i; undef $table }
+    next;
+  }
+  next unless defined $table && $lines[$i] =~ /^\| `([^`]+)` \| ([^ |]+) \|(.*)\|\s*$/;
+  my @cells = map { s/^\s+|\s+$//gr } split /\|/, $3, -1;
+  $have{$table}{"$1 $2"} = { cells => \@cells, line => $i + 1 };
+}
+for (qw(shipped other)) {
+  die "$doc: no ledger:$_ begin and end markers\n" unless defined $span{$_}[0] && defined $span{$_}[1];
+}
+
+my %head = (
+  shipped => "| Crate | Version | `unsafe` | At build time | Native code | Review |\n|---|---|---|---|---|---|\n",
+  other => "| Crate | Version | Where |\n|---|---|---|\n",
+);
+sub needs_review { my ($sites, $build, $native) = @_; return $sites > 0 || $build ne '—' || $native ne '—' }
+
+if ($mode eq '--write') {
+  my %text;
+  for my $t (qw(shipped other)) {
+    $text{$t} = $head{$t};
+    for my $key (sort keys %{ $want{$t} }) {
+      my ($name, $version) = split / /, $key;
+      my @cols = @{ $want{$t}{$key} };
+      if ($t eq 'shipped') {
+        my $review = $have{$t}{$key} ? $have{$t}{$key}{cells}[3] : '';
+        $review = '—' if $review eq '' && !needs_review(@cols);
+        push @cols, $review;
+      }
+      $text{$t} .= "| `$name` | $version | " . join(' | ', @cols) . " |\n";
+    }
+  }
+  my $out = '';
+  for my $i (0 .. $#lines) {
+    my ($t) = grep { $i > $span{$_}[0] && $i < $span{$_}[1] } qw(shipped other);
+    if (defined $t) { $out .= $text{$t} if $i == $span{$t}[0] + 1; next }
+    $out .= $lines[$i];
+  }
+  # A table that was empty has no line between its markers to put it on.
+  for my $t (qw(shipped other)) {
+    next if $span{$t}[1] > $span{$t}[0] + 1;
+    $out =~ s/(<!-- ledger:$t begin -->\n)/$1$text{$t}/;
+  }
+  open(my $fh, '>:encoding(UTF-8)', $doc) or die "cannot write $doc: $!\n";
+  print $fh $out;
+  close($fh) or die "cannot write $doc: $!\n";
+  printf "wrote the ledger: %d shipped crates, %d others; %d rows need a review\n",
+    scalar(keys %{ $want{shipped} }), scalar(keys %{ $want{other} }),
+    scalar(grep { needs_review(@{ $want{shipped}{$_} }) && (!$have{shipped}{$_} || $have{shipped}{$_}{cells}[3] eq '') } keys %{ $want{shipped} });
+  exit 0;
+}
+
+my @bad;
+for my $t (qw(shipped other)) {
+  for my $key (sort keys %{ $want{$t} }) {
+    my $row = $have{$t}{$key};
+    my @cols = @{ $want{$t}{$key} };
+    unless ($row) { push @bad, "$key has no row in the $t ledger"; next }
+    my @cells = @{ $row->{cells} };
+    for my $c (0 .. $#cols) {
+      next if ($cells[$c] // '') eq $cols[$c];
+      push @bad, sprintf('%s line %d: %s says "%s", measured "%s"', $doc, $row->{line}, $key,
+        $cells[$c] // '', $cols[$c]);
+    }
+    if ($t eq 'shipped' && needs_review(@cols) && ($cells[3] // '') =~ /^(?:|—)$/) {
+      push @bad, "$doc line $row->{line}: $key has unsafe, build-time or native code and no review";
+    }
+  }
+  for my $key (sort keys %{ $have{$t} }) {
+    push @bad, "$doc line $have{$t}{$key}{line}: $key is not in the $t graph" unless $want{$t}{$key};
+  }
+}
+if (@bad) { print "$_\n" for @bad; exit 1 }
+printf "the ledger lists all %d shipped crates (%d with unsafe, build-time or native code, each reviewed) and %d others\n",
+  scalar(keys %{ $want{shipped} }), scalar(grep { needs_review(@{ $want{shipped}{$_} }) } keys %{ $want{shipped} }),
+  scalar(keys %{ $want{other} });
