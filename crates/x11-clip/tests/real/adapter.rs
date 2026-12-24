@@ -5,12 +5,13 @@ use std::time::{Duration, Instant};
 
 use jackstay_clip::{NotKept, TargetData};
 use jackstay_selection::{Config, Limits, Report};
+use jackstay_x11_clip::Clipboard;
 
 use crate::client::{
-    Identity, Owner, class_of, cut_buffer, focus_window, hostname, owner_of, properties_of,
+    Identity, Owner, class_of, cut_buffer, flood, focus_window, hostname, owner_of, properties_of,
     set_cut_buffer,
 };
-use crate::harness::{Session, Xvfb, kill, xclip_copy, xclip_paste};
+use crate::harness::{Session, Xvfb, config, kill, xclip_copy, xclip_paste};
 
 #[test]
 fn the_source_is_the_owners_wm_class() {
@@ -290,4 +291,19 @@ fn a_stranger_destroying_our_window_ends_the_session_instead_of_hanging_it() {
     crate::client::destroy(&x.display, ours);
     s.clear();
     assert!(s.ended(Duration::from_secs(5)).is_some(), "the session is still waiting");
+}
+
+/// While a large copy streams in, the daemon still answers the popup.
+#[test]
+fn a_flood_of_events_is_handled_over_several_turns() {
+    let x = Xvfb::start();
+    let (mut clipboard, _) = Clipboard::connect(Some(&x.display), config()).expect("connect");
+    flood(&x.display, owner_of(&x.display, "CLIPBOARD_MANAGER"), 100_000);
+    let mut turns = 1;
+    clipboard.process().expect("process");
+    while clipboard.timeout() == Some(Duration::ZERO) {
+        clipboard.process().expect("process");
+        turns += 1;
+    }
+    assert!(turns > 1, "all handled in one turn");
 }

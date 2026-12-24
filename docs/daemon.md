@@ -15,7 +15,8 @@ xfce4-clipman-plugin 1.6.6.
   socket, the client connections, the store thread's reply pipe and the signal pipe, for the
   clipboard's timeout but **never longer than 1 s**, so the loop always turns. Nothing in it waits
   on disk or on a client: client sockets are non-blocking (below), and the disk is the store
-  thread's.
+  thread's. X events are handled for at most 10 ms a turn, so a large copy streaming in does not
+  hold up the popup.
 - **Store thread.** Owns the files and their reference counts (below). Failures are reported back;
   a history that cannot be saved stays usable in memory and is reported (`jackstay status`, the
   journal). If the store thread dies, the daemon exits 101.

@@ -399,3 +399,14 @@ pub fn destroy(display: &str, window: u32) {
 pub fn hostname() -> String {
     rustix::system::uname().nodename().to_string_lossy().into_owned()
 }
+
+/// Changes a property of `window` `times` over, each an event to its owner, all sent on return.
+pub fn flood(display: &str, window: u32, times: u32) {
+    let (conn, _) = connect(display);
+    let property = atom(&conn, "FLOOD");
+    for n in 0..times {
+        conn.change_property32(PropMode::REPLACE, window, property, AtomEnum::CARDINAL, &[n])
+            .expect("change");
+    }
+    conn.sync().expect("sync");
+}

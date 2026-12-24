@@ -72,6 +72,11 @@ impl From<ReplyError> for Error {
     }
 }
 
+/// How long [`Clipboard::process`] handles waiting events before it lets its caller turn: a large
+/// copy arrives as an unbroken stream, and what else the caller serves (the popup's requests)
+/// would wait for all of it.
+const TURN: Duration = Duration::from_millis(10);
+
 /// The clipboard: one X connection, our window, and the selection engine.
 #[derive(Debug)]
 pub struct Clipboard {
@@ -150,18 +155,21 @@ impl Clipboard {
         Some(Duration::from_millis(deadline.0.saturating_sub(self.now().0)))
     }
 
-    /// Handles every event waiting, then every deadline passed.
+    /// Handles the events waiting, then every deadline passed. After [`TURN`] with events still
+    /// waiting it returns, and [`Clipboard::timeout`] is zero: deadlines are left for the turn that
+    /// finds none waiting, so an answer that has arrived is never taken for a missed one.
     ///
     /// # Errors
     /// [`Error::Connection`] if the X connection is gone.
     pub fn process(&mut self) -> Result<Vec<Report>, Error> {
         let mut reports = Vec::new();
-        loop {
-            let event = match self.port.queued.pop_front() {
-                Some(e) => Some(e),
-                None => self.port.conn.poll_for_event()?,
-            };
-            let Some(event) = event else { break };
+        let began = Instant::now();
+        while let Some(event) = self.next_event()? {
+            if began.elapsed() >= TURN {
+                self.port.queued.push_front(event);
+                self.finish_turn()?;
+                return Ok(reports);
+            }
             if let Some(event) = decode::event(&event) {
                 let now = self.now();
                 reports.extend(self.engine.handle(&mut self.port, event, now));
@@ -226,6 +234,13 @@ impl Clipboard {
     #[must_use]
     pub fn owns_clipboard(&self) -> bool {
         self.engine.owns_clipboard()
+    }
+
+    fn next_event(&mut self) -> Result<Option<x11rb::protocol::Event>, Error> {
+        match self.port.queued.pop_front() {
+            Some(event) => Ok(Some(event)),
+            None => Ok(self.port.conn.poll_for_event()?),
+        }
     }
 
     fn now(&self) -> Millis {
