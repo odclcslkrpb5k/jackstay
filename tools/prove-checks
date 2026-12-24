@@ -134,8 +134,9 @@ plant_ledger_stale_row() {
 # The plants that run tests (failing_test, empty_fuzz_corpus, empty_store_fuzz_corpus, and
 # failing_daemon_test, which runs all of them) sit at indices 10, 13, 15 and 16, so
 # `--shard K/4` gives each a shard of its own.
-# name | the gate step it must fail at | an extended regex its log must match, so a plant that
-# fails for some other reason (no network, an unrelated advisory) is not counted as proof
+# name | the gate step it must fail at | an extended regex that step's lines of the log must match,
+# so a plant that fails for some other reason (no network, an unrelated advisory), or whose words
+# an earlier step happened to print, is not counted as proof
 plants=(
   "unsafe_block|clippy|usage of an .unsafe. block"
   "indexing_in_parser|clippy|indexing may panic"
@@ -191,8 +192,8 @@ sync_copy() {
   local -A tracked=()
   mkdir -p "$copy"
   [[ -d "$copy/.git" ]] || git -C "$copy" init --quiet
-  # What a plant made and git does not track (ignored files, the copy's own .cache, stay).
-  git -C "$copy" clean -fdq
+  # What a plant made and git does not track, ignored files too; only the copy's build cache stays.
+  git -C "$copy" clean -fdqx -e /.cache
   while IFS= read -r -d '' f; do
     tracked[$f]=1
     if ! cmp -s -- "$f" "$copy/$f"; then
@@ -222,6 +223,11 @@ for s in "${selected[@]}"; do
   if (( ! known )); then printf 'unknown plant: %s\n' "$s"; exit 2; fi
 done
 
+# The lines of the log from its last step on: the one that failed, as the gate stops there.
+last_step() {
+  awk '/^== / { text = "" } { text = text $0 "\n" } END { printf "%s", text }' "$1"
+}
+
 failures=0
 ran=0
 index=-1
@@ -243,7 +249,9 @@ for entry in "${plants[@]}"; do
   status=$?
   set -e
   got=$(grep '^== ' "$log" | tail -1 | sed 's/^== //' || true)
-  if (( status != 0 )) && [[ "$got" == "$want" ]] && grep -Eq "$reason" "$log"; then
+  # Not `grep -q`: it leaves at the first match, and pipefail then reports awk's broken pipe.
+  if (( status != 0 )) && [[ "$got" == "$want" ]] \
+    && last_step "$log" | grep -E "$reason" > /dev/null; then
     printf 'ok    %-34s exit %d at "%s"\n' "$name" "$status" "$got"
   else
     printf 'FAIL  %-34s exit %d at "%s", wanted a failure at "%s" matching /%s/ (log: %s)\n' \
