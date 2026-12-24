@@ -37,6 +37,12 @@ impl Millis {
     pub fn after(self, ms: u64) -> Millis {
         Millis(self.0.saturating_add(ms))
     }
+
+    /// Milliseconds from `earlier` to this; 0 if it is not earlier.
+    #[must_use]
+    pub fn since(self, earlier: Millis) -> u64 {
+        self.0.saturating_sub(earlier.0)
+    }
 }
 
 impl fmt::Display for Millis {

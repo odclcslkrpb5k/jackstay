@@ -78,7 +78,7 @@ The owner's applications at the owner's versions (docs/dependencies.md), each in
 | Firefox | 156.0 | keys and its context menu (xdotool), pages served by the test |
 | Chrome for Testing | 155.0.8059.39 | the same |
 | VS Code (Electron) | 1.137.0 | keys in its editor; what it pasted is saved and read back |
-| LibreOffice Writer | 26.2.6.3, GTK 3 plugin (Xubuntu's) | UNO (`tests/conformance/office.py`): `.uno:Copy`, `.uno:Paste` |
+| LibreOffice Writer | 26.2.6.3, GTK 3 plugin (Xubuntu's) | UNO (`tests/conformance/office.py`), in the document it opened itself: `.uno:Copy`, a real Ctrl+V |
 | xfce4-terminal | 1.1.5 (VTE) | a triple click and Ctrl+Shift+C; pasting into `cat` |
 
 **As a source,** each copy is a row as above (the core tier's clients are the sinks while the
@@ -86,9 +86,12 @@ application lives and after it quits), started afresh and quit its own way: Ctrl
 VS Code), closing the window (Chrome), LibreOffice's own exit through UNO (as Don't Save
 answers it), the shell ending (xfce4-terminal). It has quit once its process has exited or the
 daemon serves in its place, whichever comes first: under load Firefox's process can outlive its
-windows by more than 30 s. An application's quit may take up to 9 s: the
-daemon's 4 s `SAVE_TARGETS` budget and the application's own exit, and less than GTK 3's 10 s
-wait on the manager (Chrome and VS Code wait on their own terms).
+windows by more than 30 s. With no window left for 10 s it is ended, as a crash would end it.
+What is timed is the daemon, not the application's own exit: it may keep the application waiting
+no more than 5 s (its 4 s `SAVE_TARGETS` budget, and slack), by its journal's time for the answer
+to the handoff and by its answers to `Status` meanwhile. A quit slower than 5 s prints both, with
+the journal; one that is ended, or never ends, what its processes were doing too. That a daemon
+deaf to the handoff fails is the core tier's to show, where a client's whole exit is timed.
 
 A source that renders a target anew on each request (LibreOffice, below) gives the test bytes the
 daemon cannot have: for those targets the daemon's bytes must not be empty, must never change,
@@ -141,6 +144,9 @@ clipboard manager can promise.
 - **LibreOffice renders every format it offers when `SAVE_TARGETS` asks**: after copying a
   2600×2600 image its exit waits up to the daemon's 4 s budget (docs/selection.md,
   "CLIPBOARD_MANAGER", 3), against 0.2 to 2 s with no manager.
+- **LibreOffice can hang for good when it is driven through UNO and starved of CPU**: opening a
+  document (`loadComponentFromURL`) and `.uno:Paste` both do it, with no Jackstay running, and it
+  then refuses to quit. The tests use neither (`office.py` has the measurements).
 - **xfce4-terminal asks before pasting a line break** ("Potentially Unsafe Paste"); the tests
   answer Paste.
 - **Copy Image:** Chrome offers `image/png` and HTML only; Firefox offers about twenty image

@@ -82,6 +82,9 @@ enum Quit {
     Office(String),
 }
 
+/// How long the daemon may take to answer a poll before that counts as no answer.
+const POLL: Duration = Duration::from_secs(10);
+
 /// A running application, in a process group of its own, so that nothing it started outlives
 /// the test.
 struct App {
@@ -89,8 +92,9 @@ struct App {
     child: Child,
     display: String,
     quit: Quit,
-    /// The daemon's control socket.
+    /// The daemon's control socket, and its journal.
     control: PathBuf,
+    journal: PathBuf,
 }
 
 impl App {
@@ -125,78 +129,160 @@ impl App {
             .stdout(ok(log.try_clone()))
             .stderr(log)
             .spawn());
-        App { name, child, display: r.x.display.clone(), quit, control: r.home.socket() }
+        App {
+            name,
+            child,
+            display: r.x.display.clone(),
+            quit,
+            control: r.home.socket(),
+            journal: r.home.root.join("daemon.log"),
+        }
     }
 
     fn xdotool(&self, args: &[&str]) {
         xdotool(&self.display, args);
     }
 
-    fn daemon_serves(&self) -> bool {
-        let status = Client::connect(&self.control, Duration::from_secs(5))
-            .and_then(|mut c| c.ask(&Request::Status));
-        matches!(status, Ok(Response::Status(s)) if s.owns_clipboard)
+    /// The processes of its group: `LibreOffice`'s windows belong to a child of the launcher
+    /// started here, not to the launcher.
+    fn processes(&self) -> Vec<u32> {
+        let out = Command::new("pgrep").args(["-g", &self.child.id().to_string()]).output();
+        let out = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        out.lines().filter_map(|l| l.parse().ok()).collect()
     }
 
-    /// How many visible windows the process has, if `xdotool` could tell.
+    /// How many visible windows its processes have, if `xdotool` could tell.
     fn windows(&self) -> Option<usize> {
-        Command::new("xdotool")
-            .args(["search", "--onlyvisible", "--pid", &self.child.id().to_string()])
-            .env("DISPLAY", &self.display)
-            .output()
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().count())
+        let mut count = 0;
+        for pid in self.processes() {
+            let out = Command::new("xdotool")
+                .args(["search", "--onlyvisible", "--pid", &pid.to_string()])
+                .env("DISPLAY", &self.display)
+                .output()
+                .ok()?;
+            count += String::from_utf8_lossy(&out.stdout).split_whitespace().count();
+        }
+        Some(count)
     }
 
-    /// What a quit that never finished left behind: its windows still up mean the keys were
-    /// lost or a dialog stopped it; none mean it is exiting slowly with the daemon not serving.
-    fn left_behind(&self) -> String {
-        let windows = self.windows();
-        let status = Client::connect(&self.control, Duration::from_secs(5))
-            .and_then(|mut c| c.ask(&Request::Status));
-        format!("visible windows: {windows:?}; the daemon: {status:?}")
+    /// What the daemon wrote to its journal since `from` bytes into it.
+    fn journal(&self, from: usize) -> String {
+        let log = std::fs::read(&self.journal).unwrap_or_default();
+        String::from_utf8_lossy(log.get(from..).unwrap_or_default()).into_owned()
+    }
+
+    /// What a slow quit is doing: its windows still up mean the keys were lost or a dialog
+    /// stopped it; none, that it is exiting slowly. Each process's state and processor time
+    /// tell waiting from working, and the journal what the daemon did for it.
+    fn doing(&self, from: usize) -> String {
+        let mut said = vec![format!("visible windows: {:?}", self.windows())];
+        for pid in self.processes() {
+            let read = |f: &str| std::fs::read_to_string(format!("/proc/{pid}/{f}"));
+            let stat = read("stat").unwrap_or_default();
+            // After the name, in parentheses: the state, then (12th and 13th) user and system
+            // time in ticks.
+            let after = stat.rsplit_once(") ").map_or("", |(_, rest)| rest);
+            let field = |n: usize| after.split(' ').nth(n).unwrap_or("?");
+            said.push(format!(
+                "{pid} {}: state {}, ticks {} user {} system, in {}",
+                read("comm").unwrap_or_default().trim(),
+                field(0),
+                field(11),
+                field(12),
+                read("wchan").unwrap_or_default(),
+            ));
+        }
+        let load = std::fs::read_to_string("/proc/loadavg").unwrap_or_default();
+        said.push(format!("load: {}", load.trim()));
+        said.push(format!("the daemon since: {}", self.journal(from)));
+        said.join("\n  ")
     }
 }
 
+/// How long each exiting application waited for the daemon's answer, from its journal.
+fn handoffs(journal: &str) -> Vec<Duration> {
+    let waits = journal.lines().filter_map(|l| {
+        l.strip_prefix("answered an exiting application after ")?.split_once(" ms: ")
+    });
+    waits.map(|(ms, _)| Duration::from_millis(ok(ms.parse()))).collect()
+}
+
 impl Owner for App {
+    /// How long the daemon kept it waiting: the longest of its answer to the handoff and its
+    /// answers to `Status`, which the same thread gives, so that a stuck daemon shows even if the
+    /// request never reached it. The application's own exit is not the daemon's time, and only
+    /// has to end (docs/conformance.md).
     fn quit(mut self) -> Duration {
+        let from = std::fs::read(&self.journal).map_or(0, |l| l.len());
         let began = Instant::now();
         match &self.quit {
             Quit::Keys(keys) => self.xdotool(&["key", keys]),
-            // Its answer may never come: LibreOffice is going.
+            // Its answer may never come, LibreOffice going; what it says is on this test's stderr.
             Quit::Office(pipe) => drop(office(&self.display, pipe, &["quit"])),
         }
+        let asked = began.elapsed();
         // Gone as far as the clipboard goes once the daemon serves in its place. A process can
         // linger after its windows close, still owning the clipboard (Firefox, under load, for
         // more than 30 s: twice a masked plant, 2026-10-29 and -31); with no window left for
         // 10 s it is ended, as a crash would end it, and the daemon must take over all the same.
         let deadline = began + Duration::from_secs(30);
-        let mut lingering = false;
-        while ok(self.child.try_wait()).is_none() && !self.daemon_serves() {
-            if !lingering && began.elapsed() > Duration::from_secs(10) && self.windows() == Some(0)
-            {
-                eprintln!("{}: no windows left after 10 s; ending it", self.name);
-                let group = format!("-{}", self.child.id());
-                let _ = Command::new("kill").args(["-KILL", "--", &group]).status();
-                lingering = true;
+        let mut slowest = Duration::ZERO;
+        let mut windowless: Option<Instant> = None;
+        let mut looked = began;
+        let mut ended = false;
+        loop {
+            let exited = ok(self.child.try_wait()).is_some();
+            let poll = Instant::now();
+            let status =
+                Client::connect(&self.control, POLL).and_then(|mut c| c.ask(&Request::Status));
+            slowest = slowest.max(poll.elapsed());
+            // Asked even once it has exited: by its answer, the daemon has written what it did.
+            if exited || matches!(status, Ok(Response::Status(s)) if s.owns_clipboard) {
+                break;
+            }
+            if !ended && looked.elapsed() > Duration::from_secs(1) {
+                looked = Instant::now();
+                if self.windows() == Some(0) {
+                    let since = *windowless.get_or_insert(looked);
+                    if since.elapsed() > Duration::from_secs(10) {
+                        eprintln!(
+                            "{}: no windows for 10 s ({asked:?} to ask it to quit); ending it\n  {}",
+                            self.name,
+                            self.doing(from)
+                        );
+                        let group = format!("-{}", self.child.id());
+                        let _ = Command::new("kill").args(["-KILL", "--", &group]).status();
+                        ended = true;
+                    }
+                } else {
+                    windowless = None;
+                }
             }
             assert!(
                 Instant::now() < deadline,
-                "{} did not quit ({})",
+                "{} did not quit ({asked:?} to ask it)\n  {}",
                 self.name,
-                self.left_behind()
+                self.doing(from)
             );
             std::thread::sleep(Duration::from_millis(10));
         }
-        began.elapsed()
-    }
-
-    /// Less than GTK 3's 10 s wait on the manager (docs/selection.md, "`CLIPBOARD_MANAGER`"): the
-    /// daemon answered within its 4 s budget, and the application's own exit took the rest.
-    /// `LibreOffice` renders every format it offers when asked, which for a large image takes
-    /// the whole budget.
-    fn quits_within(&self) -> Duration {
-        Duration::from_secs(9)
+        let journal = self.journal(from);
+        let waited = handoffs(&journal).into_iter().max();
+        // GTK 3 always hands off; none in the journal means this no longer reads its line.
+        assert!(
+            waited.is_some() || ended || !matches!(self.quit, Quit::Office(_)),
+            "{}: no handoff in the journal:\n{journal}",
+            self.name
+        );
+        let took = began.elapsed();
+        if took > Duration::from_secs(5) {
+            eprintln!(
+                "{}: gone after {took:?} ({asked:?} to ask it); the daemon's answer to its \
+                 handoff: {waited:?}, its slowest status: {slowest:?}; its journal:\n{journal}",
+                self.name
+            );
+        }
+        slowest.max(waited.unwrap_or_default())
     }
 }
 
@@ -864,7 +950,7 @@ fn libreoffice(r: &Rig) -> (App, String) {
             &format!("-env:UserInstallation=file://{}", profile.display()),
             "--norestore",
             "--nologo",
-            "--nodefault",
+            "--writer",
             &format!("--accept=pipe,name={pipe};urp;"),
         ],
     );

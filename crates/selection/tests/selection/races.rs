@@ -170,7 +170,7 @@ fn save_targets_before_targets_is_answered_still_saves_everything() {
         ),
         Millis(4)
     );
-    assert!(r.contains(&Report::SaveAnswered { taken: true }));
+    assert!(r.contains(&Report::SaveAnswered { taken: true, after_ms: 3 }));
 }
 
 fn pending_save(x: &mut FakeX, e: &mut jackstay_selection::Engine) {
@@ -196,7 +196,7 @@ fn a_pending_save_is_answered_when_the_clipboard_moves_on() {
     x.time = 5_000;
     let evs = x_claims(&mut x, QT_APP, 4_000);
     let r = deliver(&mut x, &mut e, evs, 11);
-    assert!(r.contains(&Report::SaveAnswered { taken: false }));
+    assert!(r.contains(&Report::SaveAnswered { taken: false, after_ms: 1 }));
     assert!(x.calls.iter().any(
         |c| matches!(c, Call::Notify { requestor, property: None, .. } if *requestor == FIREFOX)
     ));
@@ -205,7 +205,7 @@ fn a_pending_save_is_answered_when_the_clipboard_moves_on() {
     let mut e = firefox_copies(&mut x, "kept", 300);
     pending_save(&mut x, &mut e);
     let r = e.clear(&mut x, Millis(11));
-    assert!(r.contains(&Report::SaveAnswered { taken: false }));
+    assert!(r.contains(&Report::SaveAnswered { taken: false, after_ms: 1 }));
 }
 
 #[test]
@@ -216,7 +216,7 @@ fn a_pending_save_ends_with_the_requestors_death_and_is_kept_alive() {
     let evs = x.owner_dies();
     let r = deliver(&mut x, &mut e, evs, 11);
     assert!(r.contains(&Report::KeptAlive));
-    assert!(r.contains(&Report::SaveAnswered { taken: true }));
+    assert!(r.contains(&Report::SaveAnswered { taken: true, after_ms: 1 }));
     assert!(e.owns_clipboard());
 }
 

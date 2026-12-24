@@ -51,8 +51,9 @@ pub enum Report {
     ManagerLost,
     /// The clipboard's owner stopped answering.
     OwnerHung,
-    /// An exiting application's `SAVE_TARGETS` was answered; `taken` if we took the clipboard.
-    SaveAnswered { taken: bool },
+    /// An exiting application's `SAVE_TARGETS` was answered, `after_ms` from its request; `taken`
+    /// if we took the clipboard.
+    SaveAnswered { taken: bool, after_ms: u64 },
     /// The clipboard's owner gave it up, leaving no owner (as password managers do to clear
     /// it): a change, which other machines follow (docs/sharing.md, "Capture and announce").
     Emptied,
@@ -87,7 +88,13 @@ struct Save {
     requestor: Window,
     property: Atom,
     time: Timestamp,
-    deadline: Millis,
+    asked: Millis,
+}
+
+impl Save {
+    fn deadline(&self) -> Millis {
+        self.asked.after(SAVE_BUDGET_MS)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -185,7 +192,7 @@ impl Engine {
         [
             self.capture.as_ref().and_then(Capture::deadline),
             self.transfers.deadline(),
-            self.save.as_ref().map(|s| s.deadline),
+            self.save.as_ref().map(Save::deadline),
             probe,
         ]
         .into_iter()
@@ -208,6 +215,14 @@ impl Engine {
 
     /// Handles one event from the X server.
     pub fn handle(&mut self, port: &mut impl Port, event: Event, now: Millis) -> Vec<Report> {
+        let mut reports = self.on_event(port, event, now);
+        // Here too, not only in `tick`: an owner that keeps sending keeps the caller's queue from
+        // emptying, and an exiting application waits no longer than the budget for all that.
+        self.expire_save(port, now, &mut reports);
+        reports
+    }
+
+    fn on_event(&mut self, port: &mut impl Port, event: Event, now: Millis) -> Vec<Report> {
         let mut reports = Vec::new();
         match event {
             Event::OwnerChanged { selection, owner, change, selection_timestamp, .. }
@@ -279,10 +294,7 @@ impl Engine {
         let progress = self.with_capture(port, now, Capture::on_tick);
         self.progressed(progress, &mut reports);
         self.transfers.on_tick(port, now);
-        if self.save.as_ref().is_some_and(|s| s.deadline <= now) {
-            self.end_capture(now, &mut reports);
-            self.finish_save(port, now, &mut reports);
-        }
+        self.expire_save(port, now, &mut reports);
         self.finish_save_if_ready(port, now, &mut reports);
         self.probe_tick(port, now, &mut reports);
         self.settle(port, now);
@@ -345,7 +357,7 @@ impl Engine {
         // Every transition settles what is pending, though an unowned clipboard has little.
         let mut reports = Vec::new();
         self.end_capture(now, &mut reports);
-        self.abort_save(port, &mut reports);
+        self.abort_save(port, now, &mut reports);
         self.cancel_probe(now);
         self.candidate = None;
         self.ownership = Ownership::Ours(Served::new(port, Some(content), time));
@@ -371,7 +383,7 @@ impl Engine {
     ) -> Vec<Report> {
         let mut reports = Vec::new();
         self.end_capture(now, &mut reports);
-        self.abort_save(port, &mut reports);
+        self.abort_save(port, now, &mut reports);
         self.cancel_probe(now);
         self.candidate = None;
         let clipboard = self.known.clipboard;
@@ -399,7 +411,7 @@ impl Engine {
             OwnerChange::Set if self.stale(selection_time) => {}
             OwnerChange::Set => {
                 self.end_capture(now, reports);
-                self.abort_save(port, reports);
+                self.abort_save(port, now, reports);
                 self.cancel_probe(now);
                 self.candidate = None;
                 if let Some(owner) = owner {
@@ -421,8 +433,9 @@ impl Engine {
                 self.ownership = Ownership::Unowned;
                 let kept = self.keep_alive(port, selection_time, reports);
                 // The exiting application asked us to save, and is gone: nothing to answer.
-                if self.save.take().is_some() {
-                    reports.push(Report::SaveAnswered { taken: kept });
+                if let Some(save) = self.save.take() {
+                    let after_ms = now.since(save.asked);
+                    reports.push(Report::SaveAnswered { taken: kept, after_ms });
                 }
             }
         }
@@ -493,11 +506,11 @@ impl Engine {
     }
 
     /// Answers a pending `SAVE_TARGETS` with "not saved": the clipboard has moved on.
-    fn abort_save(&mut self, port: &mut impl Port, reports: &mut Vec<Report>) {
+    fn abort_save(&mut self, port: &mut impl Port, now: Millis, reports: &mut Vec<Report>) {
         if let Some(save) = self.save.take() {
             let (manager, target) = (self.known.clipboard_manager, self.known.save_targets);
             port.send_selection_notify(save.requestor, manager, target, None, save.time);
-            reports.push(Report::SaveAnswered { taken: false });
+            reports.push(Report::SaveAnswered { taken: false, after_ms: now.since(save.asked) });
         }
     }
 
@@ -628,7 +641,7 @@ impl Engine {
             port.change_property(req.requestor, reply_property, k.null, Format::Bits32, &[]);
             let reply = Some(reply_property);
             port.send_selection_notify(req.requestor, req.selection, req.target, reply, req.time);
-            reports.push(Report::SaveAnswered { taken: false });
+            reports.push(Report::SaveAnswered { taken: false, after_ms: 0 });
             return;
         }
         // The requestor owns CLIPBOARD, so the capture of it, started when it claimed, is the one
@@ -636,7 +649,7 @@ impl Engine {
         // is nothing to save from.
         if self.capture.as_ref().is_none_or(|c| c.owner != req.requestor) {
             port.send_selection_notify(req.requestor, req.selection, req.target, None, req.time);
-            reports.push(Report::SaveAnswered { taken: false });
+            reports.push(Report::SaveAnswered { taken: false, after_ms: 0 });
             return;
         }
         let listed =
@@ -648,7 +661,7 @@ impl Engine {
             requestor: req.requestor,
             property: reply_property,
             time: req.time,
-            deadline: now.after(SAVE_BUDGET_MS),
+            asked: now,
         });
         self.finish_save_if_ready(port, now, reports);
     }
@@ -686,14 +699,24 @@ impl Engine {
         }
     }
 
+    /// Answers a `SAVE_TARGETS` whose budget is spent with what is held.
+    fn expire_save(&mut self, port: &mut impl Port, now: Millis, reports: &mut Vec<Report>) {
+        if self.save.as_ref().is_some_and(|s| s.deadline() <= now) {
+            self.end_capture(now, reports);
+            self.finish_save(port, now, reports);
+            self.settle(port, now);
+        }
+    }
+
     /// Answers the pending `SAVE_TARGETS`: takes the clipboard if anything was kept.
     fn finish_save(&mut self, port: &mut impl Port, now: Millis, reports: &mut Vec<Report>) {
         let Some(save) = self.save.take() else { return };
+        let after_ms = now.since(save.asked);
         let manager = self.known.clipboard_manager;
         let target = self.known.save_targets;
         let Some(candidate) = self.candidate.take() else {
             port.send_selection_notify(save.requestor, manager, target, None, save.time);
-            reports.push(Report::SaveAnswered { taken: false });
+            reports.push(Report::SaveAnswered { taken: false, after_ms });
             return;
         };
         let time =
@@ -713,7 +736,7 @@ impl Engine {
             self.candidate = Some(candidate);
             port.send_selection_notify(save.requestor, manager, target, None, save.time);
         }
-        reports.push(Report::SaveAnswered { taken });
+        reports.push(Report::SaveAnswered { taken, after_ms });
     }
 
     /// Whether this notification answered the liveness probe (and was consumed by it). The probe

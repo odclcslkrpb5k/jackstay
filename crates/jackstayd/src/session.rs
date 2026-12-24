@@ -188,6 +188,10 @@ fn describe(report: &Report) -> Option<String> {
         ),
         Report::CaptureFailed { capture } => format!("capture {capture}: nothing could be kept"),
         Report::OwnerHung => "the clipboard's owner stopped answering".to_owned(),
+        Report::SaveAnswered { taken, after_ms } => format!(
+            "answered an exiting application after {after_ms} ms: {}",
+            if *taken { "clipboard kept" } else { "nothing taken over" }
+        ),
         Report::KeptAlive => "the owner exited; serving its last copy".to_owned(),
         Report::ManagerConflict { holder } => manager_conflict(holder.as_deref()),
         Report::ManagerLost => "another client took CLIPBOARD_MANAGER".to_owned(),
@@ -197,7 +201,6 @@ fn describe(report: &Report) -> Option<String> {
         | Report::Claimed
         | Report::ClaimFailed
         | Report::Lost
-        | Report::SaveAnswered { .. }
         // Never logged with the target, which can say what is copied.
         | Report::Wanted { .. } => return None,
     })

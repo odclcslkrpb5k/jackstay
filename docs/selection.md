@@ -193,11 +193,14 @@ about to exit. GTK 3 waits 10 s for the answer (gtkclipboard.c:2176) and Qt 5 s
    waits to exit (found by the conformance matrix).
 3. **Fetch, within a 4 s budget,** reusing everything the capture of this owner already holds and
    extending that capture rather than starting a second one. On budget expiry, stop with what is
-   held.
+   held. The budget is checked after every event, not only when none is waiting: an owner that
+   keeps sending keeps the queue from emptying (LibreOffice, rendering a large image as it exits,
+   held the answer back to 5.1 s, past what Qt waits; 2026-12-23).
 4. **Claim CLIPBOARD** with the request's timestamp, write a zero-length property of type `NULL`
    on the requestor, and reply with that property. If the request's property was `None`, use
    `SAVE_TARGETS`. GTK 4 treats a reply property of `None` as failure
    (gdkclipboard-x11.c:471-475). If nothing could be kept, reply `None`.
+   The journal says how long the answer took and whether the clipboard was kept.
 
 A `TARGETS` request on `CLIPBOARD_MANAGER` is answered `TARGETS, SAVE_TARGETS, TIMESTAMP`.
 Losing `CLIPBOARD_MANAGER` (`SelectionClear`) means another manager started; it is reported.

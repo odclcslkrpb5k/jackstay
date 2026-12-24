@@ -312,7 +312,7 @@ fn save_targets_from_an_app_that_owns_only_primary_takes_nothing() {
     let mut e = firefox_copies(&mut x, "firefox's", 300);
     x.take_calls();
     let r = send!(e, &mut x, save_request(&mut x, QT_APP, Some("_QT_SELECTION"), 500), Millis(10));
-    assert_eq!(r, vec![Report::SaveAnswered { taken: false }]);
+    assert_eq!(r, vec![Report::SaveAnswered { taken: false, after_ms: 0 }]);
     let clipboard = x.a("CLIPBOARD");
     assert_eq!(x.owners.get(&clipboard).and_then(|o| o.0), Some(FIREFOX));
     let calls = x.take_calls();
@@ -342,7 +342,7 @@ fn save_targets_from_the_owner_fetches_what_it_lists_but_never_delete_then_takes
         answer(&mut x, "application/x-office", p, "application/x-office", Format::Bits8, b"doc"),
         Millis(11),
     );
-    assert!(r.contains(&Report::SaveAnswered { taken: true }));
+    assert!(r.contains(&Report::SaveAnswered { taken: true, after_ms: 1 }));
     let (content, _) = some(captured(&r));
     assert!(content.kept("application/x-office").is_some());
     let clipboard = x.a("CLIPBOARD");
@@ -378,7 +378,10 @@ fn save_targets_does_not_fetch_again_the_text_names_served_from_the_kept_text() 
         answer(&mut x, "application/x-office", p, "application/x-office", Format::Bits8, b"doc"),
         Millis(11),
     );
-    assert!(r.contains(&Report::SaveAnswered { taken: true }), "nothing else asked for");
+    assert!(
+        r.contains(&Report::SaveAnswered { taken: true, after_ms: 1 }),
+        "nothing else asked for"
+    );
     let (content, _) = some(captured(&r));
     assert!(content.kept("STRING").is_none());
 }
@@ -490,7 +493,7 @@ fn save_targets_with_no_property_saves_everything_and_replies_on_save_targets() 
         answer(&mut x, "application/x-office", p, "application/x-office", Format::Bits8, b"d"),
         Millis(4),
     );
-    assert!(r.contains(&Report::SaveAnswered { taken: true }));
+    assert!(r.contains(&Report::SaveAnswered { taken: true, after_ms: 1 }));
     let save_targets = x.a("SAVE_TARGETS");
     assert!(
         x.take_calls()
@@ -510,7 +513,32 @@ fn save_targets_is_answered_within_its_budget_with_what_is_held() {
     assert_eq!(one(x.converts()).0, "application/x-slow");
     assert_eq!(e.tick(&mut x, Millis(4_999)), vec![]);
     let r = e.tick(&mut x, Millis(5_000));
-    assert_eq!(r, vec![Report::SaveAnswered { taken: true }]);
+    assert_eq!(r, vec![Report::SaveAnswered { taken: true, after_ms: 4000 }]);
+}
+
+#[test]
+fn save_targets_keeps_its_budget_while_its_owner_never_stops_sending() {
+    let mut x = FakeX::new();
+    let mut e = firefox_copies(&mut x, "kept", 300);
+    let list = x.atom_list(&["application/x-slow"]);
+    let save = x.a("SAVE_LIST");
+    x.put(FIREFOX, save, "ATOM", Format::Bits32, &list);
+    send!(e, &mut x, save_request(&mut x, FIREFOX, Some("SAVE_LIST"), 500), Millis(1_000));
+    let (target, p) = one(x.converts());
+    assert_eq!(target, "application/x-slow");
+    let incr = answer(&mut x, &target, p, "INCR", Format::Bits32, &10u32.to_ne_bytes());
+    send!(e, &mut x, incr, Millis(1_100));
+    // No `tick`: each chunk is there before the last is handled, so the queue never empties.
+    let mut answered = Vec::new();
+    for now in (1_200..=8_000).step_by(100) {
+        x.put(OURS, p, &target, Format::Bits8, b"chunk");
+        for report in e.handle(&mut x, new_value(p), Millis(now)) {
+            if let Report::SaveAnswered { taken, after_ms } = report {
+                answered.push((taken, after_ms));
+            }
+        }
+    }
+    assert_eq!(answered, vec![(true, 4_000)]);
 }
 
 #[test]

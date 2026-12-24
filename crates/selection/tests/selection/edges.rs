@@ -223,7 +223,10 @@ fn save_targets_from_an_owner_we_never_captured_takes_nothing() {
         property: None,
         time: Timestamp(0),
     };
-    assert_eq!(send!(e, &mut x, ev, Millis(1)), vec![Report::SaveAnswered { taken: false }]);
+    assert_eq!(
+        send!(e, &mut x, ev, Millis(1)),
+        vec![Report::SaveAnswered { taken: false, after_ms: 0 }]
+    );
 }
 
 #[test]

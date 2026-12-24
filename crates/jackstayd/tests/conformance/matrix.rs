@@ -144,20 +144,20 @@ impl Source {
     }
 }
 
-/// What made a copy: it quits its own way, and says how long that took.
+/// The longest the daemon may keep a quitting source waiting: its 4 s `SAVE_TARGETS` budget
+/// (docs/selection.md, "`CLIPBOARD_MANAGER`"), which `LibreOffice` rendering a large image can use
+/// whole, and a second's slack.
+const HANDOFF: Duration = Duration::from_secs(5);
+
+/// What made a copy: it quits its own way, and says how long the daemon kept it waiting.
 pub trait Owner {
     fn quit(self) -> Duration;
-
-    /// How long its quitting may take: longer, and it waited on the manager rather than having
-    /// its handoff answered. A toolkit client's own exit is at once.
-    fn quits_within(&self) -> Duration {
-        Duration::from_secs(5)
-    }
 }
 
 impl Owner for Source {
     /// Quits as the application would (a toolkit through its own exit, with its handoff to the
-    /// manager), or is killed (xclip, xsel); returns how long the exit took.
+    /// manager), or is killed (xclip, xsel); returns how long the exit took, all of it the wait
+    /// for the daemon, since a toolkit client's own exit is at once.
     fn quit(mut self) -> Duration {
         let began = Instant::now();
         if self.stdin.take().is_some() {
@@ -572,9 +572,8 @@ pub fn copied<O: Owner>(
     } else {
         newest(home).filter(|s| Some(s.id) != before).map(|s| s.size)
     };
-    let within = source.quits_within();
-    let took = source.quit();
-    assert!(took < within, "{what}: took {took:?} to quit");
+    let held_up = source.quit();
+    assert!(held_up < HANDOFF, "{what}: the daemon kept it waiting {held_up:?} as it quit");
     // The daemon takes the clipboard over once it sees the owner gone.
     eventually(
         &format!("{what}: the daemon serving"),
