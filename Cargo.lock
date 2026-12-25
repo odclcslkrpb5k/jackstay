@@ -615,8 +615,8 @@ dependencies = [
 name = "jackstay-clip"
 version = "0.0.0"
 dependencies = [
+ "jackstay-sha256",
  "proptest",
- "sha2",
 ]
 
 [[package]]
@@ -657,12 +657,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "jackstay-sha256"
+version = "0.0.0"
+dependencies = [
+ "proptest",
+ "sha2",
+]
+
+[[package]]
 name = "jackstay-store"
 version = "0.0.0"
 dependencies = [
  "jackstay-clip",
+ "jackstay-sha256",
  "proptest",
- "sha2",
 ]
 
 [[package]]

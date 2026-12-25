@@ -371,9 +371,9 @@ message can leak contents; `dbg!` is denied workspace wide (clippy `dbg_macro`, 
 
 ## Dependencies this adds
 
-Each to be justified in `docs/dependencies.md`: `sha2` (RustCrypto, pure Rust) for blob names;
-`toml` with `serde` for configuration; `signal-hook` for the signal pipe; `image`, in
-`crates/thumbnail`, for thumbnails.
+Each to be justified in `docs/dependencies.md`: `toml` with `serde` for configuration;
+`signal-hook` for the signal pipe; `image`, in `crates/thumbnail`, for thumbnails. Blob names are
+SHA-256 from our own `crates/sha256` (until docs/family.md slice 2, `sha2`'s).
 
 ## Red team
 

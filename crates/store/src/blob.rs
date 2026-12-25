@@ -1,6 +1,6 @@
 use std::fmt;
 
-use sha2::{Digest, Sha256};
+use jackstay_sha256::Sha256;
 
 /// The SHA-256 of one kept target's bytes, which names its blob file. Equal bytes share a blob.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -9,7 +9,7 @@ pub struct BlobHash([u8; 32]);
 impl BlobHash {
     #[must_use]
     pub fn of(bytes: &[u8]) -> Self {
-        BlobHash(Sha256::digest(bytes).into())
+        BlobHash(Sha256::digest(bytes))
     }
 
     /// Parses the 64 lowercase hex digits of [`BlobHash::hex`], and nothing else.

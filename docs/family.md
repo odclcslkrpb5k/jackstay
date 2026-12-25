@@ -2,13 +2,12 @@
 
 How Jackstay comes to hold the family's line (paranoid-codecs, Mainsheet, Cartouche): no `unsafe`,
 and nothing third-party that is not justified, the default being to build it ourselves. Status:
-**accepted 2026-12-23** (owner), red-teamed twice (passes 1 and 2, at the end). Slice 1 built
-(2026-12-23); the counts below are from a7ebe3f, and the ledger (docs/dependencies.md) holds the
+**accepted 2026-12-23** (owner), red-teamed twice (passes 1 and 2, at the end). Slices 1 and 2
+built (2026-12-23); the counts below are from a7ebe3f, and the ledger (docs/dependencies.md) holds the
 current ones.
 
-Open, for the owner when the slice starts: before slice 2's hash ships, the owner runs a check of
-every stored blob on athena, xiphos and flapper (or not); in slice 3, whether a `config.toml` the
-new parser refuses starts the daemon with the defaults, saying so, or stops it as today.
+Open, for the owner when the slice starts: in slice 3, whether a `config.toml` the new parser
+refuses starts the daemon with the defaults, saying so, or stops it as today.
 
 ## The owner's decisions (2026-12-21)
 
@@ -96,6 +95,19 @@ Each is its own commit, gated, shipped on the owner's word.
      build need nothing.
    - `crates/store/fuzz/Cargo.lock` and `docs/dependencies.md`'s rejection of "a hand-written
      SHA-256" are rewritten with it. `ring` keeps its own SHA-256 for the link.
+   - **As built** (`crates/sha256`): the vectors are FIPS 180-4's examples (0, 3, 56 and 112
+     bytes, and a million letters in uneven pieces); in place of NIST's longer files, every length
+     to 300 bytes and 513 MiB against `sha2`. All 52 mutants caught. No fuzz target: it decodes
+     nothing, and the property test compares it with `sha2` on any bytes.
+   - **Speed, measured on athena** (Xeon E-2186G, which has no SHA-NI; release build): 64 MiB in
+     0.21 s against `sha2`'s 0.26 s, and a thousand 200-byte blobs in 1 ms, as `sha2`. So a
+     history at its 512 MiB limit takes 1.7 s to check after start, on the store thread, where
+     nothing waits for it.
+   - **Checked by the owner on every stored blob** (2026-12-25, `examples/check-blobs.rs`), all
+     matching: athena 195 blobs, 29 MB (ours 102 ms, `sha2` 116 ms); flapper 193, 30 MB (120 ms,
+     130 ms); xiphos 195, 35 MB (93 ms, 18 ms). Ours is five times slower on xiphos, most likely
+     for want of SHA-NI, which needs `unsafe`: about 0.18 s for 64 MiB against 0.035 s, near what
+     athena takes with either. Accepted by the owner.
 3. **`config.toml` read by our own parser.** The gain is narrower than it looks: no
    third-party parser reads a user's file at run time. `toml`, `toml_parser`, `winnow` and the rest
    stay in the build graph through GTK's build scripts (`system-deps`, `proc-macro-crate`).

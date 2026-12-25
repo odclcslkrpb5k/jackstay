@@ -24,6 +24,11 @@ dbg_macro = "deny"
 [workspace.dependencies]
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 
+# Unoptimised, these take a second for 15 MB, and tests hash hundreds.
+[profile.dev.package]
+jackstay-sha256.opt-level = 3
+sha2.opt-level = 3
+
 [profile.release]
 overflow-checks = true
 panic = "unwind"

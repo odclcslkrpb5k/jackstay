@@ -12,7 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-sha2 = { version = "=0.11.1", default-features = false }
+jackstay-sha256 = { path = "../sha256", version = "=0.0.0" }
 
 [dev-dependencies]
 proptest.workspace = true

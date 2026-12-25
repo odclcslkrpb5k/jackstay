@@ -2,7 +2,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
-use sha2::{Digest, Sha256};
+use jackstay_sha256::Sha256;
 
 /// The longest target or type name accepted, in bytes. The protocol allows 65535; real names are
 /// under 100 bytes, and a longer one is skipped by the adapter rather than stored.
@@ -154,7 +154,7 @@ impl Kept {
     /// The SHA-256 of the bytes: what a [`Remote`] target names them by.
     #[must_use]
     pub fn sha256(&self) -> [u8; 32] {
-        *self.sha256.get_or_init(|| Sha256::digest(&self.bytes).into())
+        *self.sha256.get_or_init(|| Sha256::digest(&self.bytes))
     }
 }
 
@@ -267,13 +267,13 @@ impl Content {
             for n in [name, type_name] {
                 let latin1 = n.to_latin1();
                 // Names are at most 4096 bytes.
-                h.update(u16::try_from(latin1.len()).unwrap_or(u16::MAX).to_be_bytes());
+                h.update(&u16::try_from(latin1.len()).unwrap_or(u16::MAX).to_be_bytes());
                 h.update(&latin1);
             }
-            h.update([format.bits()]);
-            h.update(sha);
+            h.update(&[format.bits()]);
+            h.update(&sha);
         }
-        h.finalize().into()
+        h.finish()
     }
 
     fn held_sorted(&self) -> Vec<(&TargetName, &TargetData)> {

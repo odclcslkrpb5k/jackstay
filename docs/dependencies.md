@@ -8,7 +8,6 @@ and `Cargo.lock` is committed; builds run `--locked`.
 | `libfuzzer-sys` | 0.4.13 | the fuzz crates only (`crates/*/fuzz`) | libFuzzer for cargo-fuzz (TS-16); its bundled libFuzzer is NCSA, allowed for this crate alone in `deny.toml` | `afl` (needs an instrumenting toolchain outside cargo); `honggfuzz` (less maintained bindings) |
 | `x11rb` | 0.14.0 | `jackstay-x11-clip`; `jackstay-x11-input`; `jackstayd` (tests: who owns a selection; the input tests' mouse and keyboard, feature `xtest`; the cursor shown, `xfixes`; the screen saver's state, `screensaver`); `jackstay-ui` (tests: the screen's pixels) | The X protocol in pure Rust (`RustConnection`, no libxcb): the clipboard path has no C (plan §4.3). Features `xfixes` and `res` (X-Resource, for an owner's process), and for input `xinput`, `xtest`, `randr`, `xkb` and `dpms` (to wake a secondary's displays): code generated into the same crate, no new ones | `xcb` crate (FFI to libxcb); `x11` (Xlib FFI) |
 | `rustix` | 1.1.6 | `jackstay-x11-clip`, `jackstayd`, `jackstay-thumbnail`, `jackstay-net` | `poll` for the daemon's loop, `flock` for the instance lock, `SO_PEERCRED` on the control socket, `O_NOFOLLOW`, `getuid`, `memfd_create` for an image handed to the thumbnail helper, and the helper's confinement (`setrlimit`, `no_new_privs`, not dumpable; feature `thread`), and the link's boot and monotonic clocks, whose drift shows a resume from suspend (feature `time`); already in the tree through `x11rb`, at the same version. 1.1.6 for RUSTSEC-2026-0486 (2026-11-12: unsound xattr functions, which nothing here calls) | `libc` (unsafe FFI in our code); `mio` (more than a poll) |
-| `sha2` | 0.11.1 | `jackstay-store`, `jackstay-clip` | Names each history blob by the SHA-256 of its bytes, so equal content is stored once and a blob can be checked against its name (docs/daemon.md, "Storage"); and names each entry across machines by a digest of its targets' hashes (docs/sharing.md, "Shape"). RustCrypto, pure Rust, no default features; brings `digest`, `block-buffer`, `crypto-common`, `hybrid-array`, `typenum`, `cpufeatures` (`cpuid` through `core::arch`, no libc on x86-64) and `cfg-if`, all RustCrypto's or long-standing | `ring` (C and assembly; it arrived later with the link's TLS, but the store needs only a hash); a hand-written SHA-256 (unreviewed crypto); a non-cryptographic hash (a chosen collision would let one copy's blob stand for another's) |
 | `toml` | 1.1.8 | `jackstayd` | Reads `config.toml` into a table; features `std`, `parse`, `serde` (for `serde_core`'s traits, no derive macros); brings `toml_parser`, `winnow`, `toml_datetime`, `serde_spanned`, `serde_core` | `serde` with derive (proc macros in the build for five keys); a hand-written parser (a second TOML dialect for users to learn) |
 | `quinn` | 0.11.12 | `jackstay-net` | QUIC for the link (plan §4.3, docs/link.md): one UDP port, a stream per purpose with priorities, keep-alive and idle timeout, stateless reset, address validation (`retry`). Features `runtime-tokio` and `rustls-ring` only. With `quinn-udp`, `bytes`, `slab`, `lru-slab`, `rustc-hash`, `tinyvec`, `thiserror`, `tracing`, `rand` and its parts, `getrandom` | TCP with TLS (one stream: a clipboard transfer would hold up keypresses); `s2n-quic` (aws-lc, larger); `quiche` (C++ BoringSSL) |
 | `quinn-proto` | 0.11.19 | `jackstay-net` | quinn's protocol core, named directly for `HashedConnectionIdGenerator::from_key`: connection IDs derived from the identity, so a restarted daemon recognises and resets its old sessions; already in the graph through `quinn` | quinn's random default (a restarted peer waits out the idle timeout) |
@@ -22,6 +21,7 @@ and `Cargo.lock` is committed; builds run `--locked`.
 | `seccompiler` | 0.5.0 | `jackstay-thumbnail` | Builds and installs the thumbnail helper's seccomp filter (docs/daemon.md, "Thumbnails"): an allowlist of system calls with argument checks, so a decoder exploit cannot reach files, processes or sockets. rust-vmm's, used by Firecracker; no default features (no JSON frontend); brings only `libc`. Its `unsafe` (the `seccomp` call) stays in it, so ours stays forbidden | `libseccomp` (C, FFI); Landlock (filesystem only: signals and descriptors stay open, and needs a 6.x ABI for the rest); writing the BPF by hand (`unsafe` in our code) |
 | `libc` | 0.2.191 | `jackstay-thumbnail` | System call numbers for the seccomp allowlist (`SYS_*`); already in the tree through `signal-hook` and `seccompiler`, at the same version | hard-coded numbers (wrong on another architecture, unreviewable) |
 | `proptest` | 1.12.0 | tests only | Property tests for every decoder (TS-16): round trips, prefixes, arbitrary bytes | `quickcheck` (no shrinking strategies as composable); hand-rolled generators |
+| `sha2` | 0.11.1 | tests only (`jackstay-sha256`) | What our SHA-256 is checked against: a property test, every length to 300 bytes, an input past 512 MiB, and `examples/check-blobs.rs`, which hashes a machine's stored blobs with both. RustCrypto, no default features | the published vectors alone (few lengths, no splits); `ring` (C and assembly, for a test) |
 
 Spikes under `spikes/` have their own lockfiles and are not part of the product. Each fuzz crate
 (`crates/*/fuzz`) has its own lockfile, and the gate builds each and checks it with cargo-deny.
@@ -55,7 +55,6 @@ bring in, without the review, since nothing shipped links them.
 | `atk-sys` | 0.19.0 | 198 | build script | links `atk-1.0` | FFI declarations for ATK; its build script finds the library with pkg-config (`system-deps`) and compiles nothing. jackstay-ui only; goes with slice 5 (paranoid-ui) |
 | `autocfg` | 1.5.1 | 0 | — | — | â |
 | `bitflags` | 2.13.2 | 2 | — | — | 2 sites in optional impls for other crates (bytemuck and the like), whose features are off. |
-| `block-buffer` | 0.12.1 | 21 | — | — | Block buffering with unchecked conversions, for sha2. Slice 2. |
 | `bytemuck` | 1.25.2 | 332 | — | — | Casts between plain-data types, for image's buffers. Only in the confined helper; slice 4. |
 | `byteorder-lite` | 0.1.0 | 0 | — | — | â |
 | `bytes` | 1.12.1 | 138 | — | — | Reference-counted buffer internals (raw pointers, vtables), for quinn. The link. |
@@ -67,10 +66,8 @@ bring in, without the review, since nothing shipped links them.
 | `cfg_aliases` | 0.2.2 | 0 | — | — | â |
 | `chacha20` | 0.10.2 | 66 | — | — | SIMD backends (SSE2, AVX2, AVX-512) chosen at run time with cpufeatures: the generator of `rand`, which quinn-proto takes with its default features. The link. |
 | `color_quant` | 1.1.0 | 0 | — | — | â |
-| `cpufeatures` | 0.3.1 | 11 | — | — | `cpuid` through `core::arch`, no libc on x86-64: sha2's and chacha20's choice of backend. |
+| `cpufeatures` | 0.3.1 | 11 | — | — | `cpuid` through `core::arch`, no libc on x86-64: chacha20's choice of backend. |
 | `crc32fast` | 1.5.3 | 15 | build script | — | PCLMULQDQ SIMD chosen at run time; its build script probes rustc's version. PNG's checksums in the confined helper; slice 4. |
-| `crypto-common` | 0.2.2 | 0 | — | — | â |
-| `digest` | 0.11.3 | 0 | — | — | â |
 | `equivalent` | 1.0.3 | 0 | — | — | â |
 | `errno` | 0.3.14 | 12 | — | — | Reads errno through libc; the other platforms' code is compiled out. Through signal-hook's tree. |
 | `fdeflate` | 0.3.7 | 0 | — | — | â |
@@ -103,7 +100,6 @@ bring in, without the review, since nothing shipped links them.
 | `gtk3-macros` | 0.19.0 | 1 | proc macro | — | Proc macro: GTK composite templates; one site in generated code. Build time; jackstay-ui only; goes with slice 5 (paranoid-ui) |
 | `hashbrown` | 0.17.1 | 454 | — | — | Raw hash table internals (SIMD group probing), behind indexmap. |
 | `heck` | 0.5.0 | 0 | — | — | â |
-| `hybrid-array` | 0.4.15 | 37 | — | — | Array transmutes for type-level sizes, for sha2. Slice 2. |
 | `image` | 0.25.10 | 6 | — | — | A few unchecked buffer views. Only in the confined thumbnail helper (docs/daemon.md, "Thumbnails"); slice 4. |
 | `image-webp` | 0.2.4 | 0 | — | — | â |
 | `indexmap` | 2.14.2 | 12 | — | — | Unchecked slice views of its entries, for toml (and gtk-rs's build-time tooling). |
@@ -145,7 +141,6 @@ bring in, without the review, since nothing shipped links them.
 | `semver` | 1.0.28 | 47 | — | — | A packed identifier representation with raw pointers. Build time, through rustc_version (gtk-rs's build scripts). |
 | `serde_core` | 1.0.230 | 2 | build script | — | 2 sites; its build script probes rustc's version. toml's traits. |
 | `serde_spanned` | 1.1.2 | 0 | — | — | â |
-| `sha2` | 0.11.1 | 39 | — | — | SHA-NI and AVX2 backends chosen at run time with cpufeatures; history blob names and entry digests. Slice 2 replaces it with our own. |
 | `shlex` | 2.0.1 | 6 | — | — | Unchecked UTF-8 in its quoting. Build time, through cc. |
 | `signal-hook` | 0.4.5 | 43 | build script | builds C or assembly | Registers SIGTERM and SIGINT and writes to a pipe from the handler (`low_level/pipe.rs`). Its build script compiles `extract.c` only with the feature `extended-siginfo-raw`, which is off (it has no features on); the C file is otherwise unused. Stays: rustix 1.1.6 has no safe path to signals (docs/family.md). |
 | `signal-hook-registry` | 1.4.8 | 35 | — | — | Installs the process's signal handlers (`sigaction`) and a half-lock to run them. Through signal-hook. |
@@ -168,7 +163,6 @@ bring in, without the review, since nothing shipped links them.
 | `toml_parser` | 1.1.5+spec-1.1.0 | 51 | — | — | Unchecked string slicing in its lexer and decoder, at boundaries it checked first. Reads config.toml; slice 3 replaces it at run time. |
 | `tracing` | 0.1.44 | 7 | — | — | Dispatcher plumbing for quinn's log events; Jackstay installs no subscriber, so they go nowhere. The link. |
 | `tracing-core` | 0.1.36 | 28 | — | — | Global dispatcher and spin locks behind `tracing`. The link. |
-| `typenum` | 1.20.1 | 0 | — | — | â |
 | `unicode-ident` | 1.0.27 | 2 | — | — | 2 sites of unchecked table indexing. Build time, through proc-macro2. |
 | `untrusted` | 0.9.0 | 0 | — | — | â |
 | `version-compare` | 0.2.1 | 0 | — | — | â |
@@ -187,12 +181,18 @@ bring in, without the review, since nothing shipped links them.
 | Crate | Version | Where |
 |---|---|---|
 | `arbitrary` | 1.5.0 | fuzz (proto), fuzz (store), fuzz (thumbnail) |
+| `block-buffer` | 0.12.1 | tests |
 | `core_detect` | 1.0.0 | tests |
+| `crypto-common` | 0.2.2 | tests |
+| `digest` | 0.11.3 | tests |
+| `hybrid-array` | 0.4.15 | tests |
 | `jobserver` | 0.1.35 | fuzz (proto), fuzz (store), fuzz (thumbnail) |
 | `libfuzzer-sys` | 0.4.13 | fuzz (proto), fuzz (store), fuzz (thumbnail) |
 | `proptest` | 1.12.0 | tests |
 | `rand_xorshift` | 0.5.0 | tests |
 | `regex-syntax` | 0.8.11 | tests |
+| `sha2` | 0.11.1 | tests |
+| `typenum` | 1.20.1 | tests |
 | `unarray` | 0.1.4 | tests |
 <!-- ledger:other end -->
 

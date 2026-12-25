@@ -1,0 +1,16 @@
+[package]
+name = "jackstay-sha256"
+description = "Jackstay's SHA-256: blob names and entry digests"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+sha2 = { version = "=0.11.1", default-features = false }
