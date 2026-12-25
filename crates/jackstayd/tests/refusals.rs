@@ -60,6 +60,13 @@ fn status(root: &Path, path: Option<&Path>) -> Option<i32> {
     }
 }
 
+/// A program at `path` that runs the bash commands `body` (tests/stand-in says how, and why).
+fn stand_in(path: &Path, body: &str) {
+    ok(std::fs::write(format!("{}.sh", path.display()), body));
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/stand-in");
+    ok(std::os::unix::fs::symlink(script, path));
+}
+
 #[test]
 fn an_unreadable_configuration_is_refused() {
     let root = home("config");
@@ -73,18 +80,13 @@ fn clipman_running_or_in_the_panel_is_refused() {
     // The panel lists the plugin, though nothing runs it now.
     let bin = root.join("bin");
     let query = bin.join("xfconf-query");
-    ok(std::fs::write(&query, "#!/bin/sh\necho '/plugins/plugin-4   xfce4-clipman-plugin'\n"));
-    ok(std::fs::set_permissions(&query, std::os::unix::fs::PermissionsExt::from_mode(0o755)));
+    stand_in(&query, "echo '/plugins/plugin-4   xfce4-clipman-plugin'\n");
     assert_eq!(status(&root, Some(&bin)), Some(3));
     ok(std::fs::remove_file(&query));
     // It runs, though not from the panel.
     // A script's process is named after the script. (/bin/sleep, copied, refuses another name.)
     let clipman = root.join("xfce4-clipman");
-    ok(std::fs::write(
-        &clipman,
-        "#!/bin/sh\ntrap 'kill $! 2>/dev/null; exit 0' TERM\nsleep 30 &\nwait\n",
-    ));
-    ok(std::fs::set_permissions(&clipman, std::os::unix::fs::PermissionsExt::from_mode(0o755)));
+    stand_in(&clipman, "trap 'kill $! 2>/dev/null; exit 0' TERM\nsleep 30 &\nwait\n");
     let mut running = ok(Command::new(&clipman).spawn());
     std::thread::sleep(Duration::from_millis(200));
     let comm = std::fs::read_to_string(format!("/proc/{}/comm", running.id())).unwrap_or_default();

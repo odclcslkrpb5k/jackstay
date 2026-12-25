@@ -78,6 +78,13 @@ fn bad_usage_is_2_and_no_daemon_is_3() {
 
 /// `popup` and `settings` ask the running jackstay-ui; without one they fail with status 3, and say
 /// so as a desktop notification too, since run from a hotkey or a menu nothing shows stderr.
+/// A program at `path` that runs the bash commands `body` (tests/stand-in says how, and why).
+fn stand_in(path: &Path, body: &str) {
+    ok(std::fs::write(format!("{}.sh", path.display()), body));
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/stand-in");
+    ok(std::os::unix::fs::symlink(script, path));
+}
+
 #[test]
 fn popup_and_settings_ask_the_ui_and_say_so_where_a_user_sees_it_if_none_runs() {
     let root = dir();
@@ -85,11 +92,7 @@ fn popup_and_settings_ask_the_ui_and_say_so_where_a_user_sees_it_if_none_runs() 
     ok(std::fs::create_dir_all(&bin));
     let said = root.join("notified");
     let notify = bin.join("notify-send");
-    ok(std::fs::write(
-        &notify,
-        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n", said.display()),
-    ));
-    ok(std::fs::set_permissions(&notify, std::os::unix::fs::PermissionsExt::from_mode(0o755)));
+    stand_in(&notify, &format!("printf '%s\\n' \"$@\" > '{}'\n", said.display()));
     let runtime = root.to_str().unwrap_or_default();
     // A UI that answers each of two requests.
     let listener = ok(UnixListener::bind(root.join("ui")));

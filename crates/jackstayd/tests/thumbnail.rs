@@ -180,9 +180,15 @@ fn a_second_image_is_tried_when_the_first_does_not_decode() {
 /// A stand-in helper, a shell script in `dir`.
 fn fake_helper(dir: &Path, script: &str) -> PathBuf {
     let path = dir.join("helper");
-    ok(std::fs::write(&path, format!("#!/bin/sh\n{script}\n")));
-    ok(std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)));
+    stand_in(&path, script);
     path
+}
+
+/// A program at `path` that runs the bash commands `body` (tests/stand-in says how, and why).
+fn stand_in(path: &Path, body: &str) {
+    ok(std::fs::write(format!("{}.sh", path.display()), body));
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/stand-in");
+    ok(std::os::unix::fs::symlink(script, path));
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -216,10 +222,9 @@ fn a_helper_that_hangs_is_killed_and_the_next_still_made() {
 
 #[test]
 fn a_helper_that_writes_too_much_or_lies_gives_no_thumbnail() {
-    let dir = scratch("lies");
     let mut h = history();
     let id = record(&mut h, &[("image/png", &png(4, 4))]);
-    for script in [
+    for (n, script) in [
         // Endless output.
         "exec yes",
         // A thumbnail's header claiming more pixels than follow.
@@ -228,7 +233,11 @@ fn a_helper_that_writes_too_much_or_lies_gives_no_thumbnail() {
         &format!("{HELPER} --thumbnail; exit 2"),
         // Not a helper at all.
         "exit 0",
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = scratch(&format!("lies{n}"));
         let mut t = ok(Thumbnails::start(fake_helper(&dir, script)));
         t.sync(&h);
         assert_eq!(settled(&mut t, id, Duration::from_secs(20)), Thumb::Absent, "{script}");

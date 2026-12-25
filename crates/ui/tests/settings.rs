@@ -25,9 +25,11 @@ fn popup_command() -> String {
     format!("{} popup", bin.join("jackstay").display())
 }
 
-fn script(path: &Path, body: &str) {
-    ok(std::fs::write(path, format!("#!/bin/bash\n{body}")));
-    ok(std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)));
+/// A program at `path` that runs the bash commands `body` (tests/stand-in says how, and why).
+fn stand_in(path: &Path, body: &str) {
+    ok(std::fs::write(format!("{}.sh", path.display()), body));
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/stand-in");
+    ok(std::os::unix::fs::symlink(script, path));
 }
 
 /// A UI whose configuration lives under a directory of its own; `shortcuts` are Xfce's to begin
@@ -44,7 +46,7 @@ fn desk(name: &str, shortcuts: &str, entry: Option<&str>) -> Desk {
         ok(std::fs::write(root.join("config/autostart/jackstay.desktop"), entry));
     }
     // As tools/test-install's: properties one a line, "path value".
-    script(
+    stand_in(
         &fakes.join("xfconf-query"),
         &format!(
             "store='{store}'\n[[ -e '{broken}' ]] && {{ echo 'Channel unknown' >&2; exit 1; }}\n\
@@ -69,7 +71,7 @@ else printf '%s %s\n' "$p" "$v" >>"$store"; fi
 "#
         ),
     );
-    script(
+    stand_in(
         &fakes.join("systemctl"),
         &format!(
             "printf '%s\\n' \"$*\" >>'{calls}'\n[[ -e '{slow}' ]] && sleep 1\n[[ -e '{fails}' ]] && {{ echo 'Failed to connect to bus' >&2; exit 1; }}\nexit 0\n",

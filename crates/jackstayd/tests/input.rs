@@ -361,7 +361,9 @@ fn named(name: &str, display: Option<&str>) -> (PathBuf, Child) {
     ));
     ok(std::fs::create_dir_all(&dir));
     let path = dir.join(name);
-    ok(std::fs::copy("/bin/bash", &path));
+    // A link, not a copy: a file just written may still be open for writing in a process another
+    // thread is starting, and would not run (tests/stand-in).
+    ok(std::os::unix::fs::symlink("/bin/bash", &path));
     let mut command = Command::new(&path);
     command.args(["-c", "while :; do sleep 1; done"]).env_remove("DISPLAY");
     if let Some(d) = display {
