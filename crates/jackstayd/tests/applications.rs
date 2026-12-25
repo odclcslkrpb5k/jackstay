@@ -724,10 +724,11 @@ fn browser_pastes(b: Browser, r: &Rig, web: &Web) {
         pastes.set(pastes.get() + 1);
         let n = pastes.get();
         // Made again only while no paste has begun: a key that reached the page pasted, and a
-        // second paste would follow it.
+        // second paste would follow it, and be taken for the next one. Chrome takes up to 3.5 s to
+        // begin one 20 MiB paste in ten, whoever serves it (xclip too; Firefox never does).
         until(
             &what,
-            Duration::from_secs(3),
+            PASTING,
             || {
                 app.xdotool(&["mousemove", "--window", &w, "400", "400", "click", "1"]);
                 app.xdotool(&["key", "ctrl+v"]);
