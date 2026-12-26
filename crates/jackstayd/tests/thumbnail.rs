@@ -51,8 +51,8 @@ fn the_helper_writes_a_thumbnail_or_says_there_is_none() {
     assert_eq!((t.width(), t.height(), t.image_width(), t.image_height()), (128, 42, 300, 100));
     assert_eq!(helper(b"not an image"), (Some(1), vec![]));
     assert_eq!(helper(b""), (Some(1), vec![]));
-    let png = png(300, 100);
-    assert_eq!(helper(&png[..png.len() / 2]), (Some(1), vec![]));
+    // A PNG's header, and none of its pixels.
+    assert_eq!(helper(&png(300, 100)[..45]), (Some(1), vec![]));
 }
 
 /// The value of `name` in a `/proc/<pid>/limits`-like table: its soft limit.

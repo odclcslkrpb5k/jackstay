@@ -1,7 +1,7 @@
 //! Thumbnails of clipboard images (docs/ui.md, "Thumbnails"). The bytes come from any application
-//! on the desktop, so they are decoded only here, by pure-Rust decoders, and only in a helper
-//! process that has [`confine`]d itself first: a decoder that crashes, loops or allocates without
-//! bound costs that process, never the daemon. gdk-pixbuf never sees them; the UI gets the pixels.
+//! on the desktop, so they are decoded only here, by paranoid-codecs, and only in a helper process
+//! that has [`confine`]d itself first: a decoder that crashes, loops or allocates without bound
+//! costs that process, never the daemon. gdk-pixbuf never sees them; the UI gets the pixels.
 //!
 //! The helper is `jackstayd --thumbnail`: the image on its standard input, the encoded
 //! [`Thumbnail`] on its standard output ([`helper`]).
@@ -17,13 +17,16 @@
     clippy::unimplemented
 )]
 
+mod decode;
+mod scale;
+
 use std::io::{Read, Write};
 
-use image::{ImageFormat, ImageReader, Limits};
 use jackstay_proto::control::{MAX_THUMBNAIL_HEIGHT, MAX_THUMBNAIL_WIDTH, Thumbnail};
 use rustix::process::{Resource, Rlimit, setrlimit};
 
-/// The most a decoder may allocate at once. An 8K screenshot needs 133 MiB as RGBA.
+/// The most an image may take decoded, at 8 bits a channel, held to before it is allocated. An 8K screenshot needs
+/// 133 MiB as RGBA.
 pub const MAX_DECODE_ALLOC: u64 = 256 << 20;
 /// The helper's address space: the decoder's allocations, the input and the program.
 pub const MAX_ADDRESS_SPACE: u64 = 1 << 30;
@@ -32,10 +35,6 @@ pub const MAX_ADDRESS_SPACE: u64 = 1 << 30;
 pub const MAX_CPU_SECONDS: u64 = 5;
 /// How long the daemon waits for the helper, in milliseconds.
 pub const HELPER_DEADLINE_MS: u64 = 10_000;
-
-/// The formats decoded. Any other is not looked at.
-const FORMATS: [ImageFormat; 5] =
-    [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP, ImageFormat::Gif, ImageFormat::Bmp];
 
 /// Why no thumbnail was made. Callers branch on the variant (ER-8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,29 +74,22 @@ pub fn fit(width: u32, height: u32) -> (u16, u16) {
     (side(nw, MAX_THUMBNAIL_WIDTH), side(nh, MAX_THUMBNAIL_HEIGHT))
 }
 
-/// Decodes `bytes` and scales the image down to a thumbnail. Run it only in a confined process.
+/// Decodes `bytes` and scales the image down to a thumbnail. An image cut short or damaged is shown
+/// as far as it decoded, unless that is one colour throughout. Run it only in a confined process.
 ///
 /// # Errors
-/// [`Error::NotAnImage`] if its format is not one decoded; [`Error::Undecodable`] if it does not
-/// decode within the limits.
+/// [`Error::NotAnImage`] if its format is not one decoded; [`Error::Undecodable`] if nothing of it
+/// decodes within the limits.
 pub fn thumbnail(bytes: &[u8]) -> Result<Thumbnail, Error> {
-    let format = image::guess_format(bytes).map_err(|_| Error::NotAnImage)?;
-    if !FORMATS.contains(&format) {
-        return Err(Error::NotAnImage);
-    }
-    let mut reader = ImageReader::with_format(std::io::Cursor::new(bytes), format);
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(MAX_DECODE_ALLOC);
-    reader.limits(limits);
-    let image = reader.decode().map_err(|_| Error::Undecodable)?;
-    let (width, height) = (image.width(), image.height());
+    let image = decode::decode(bytes)?;
+    let (width, height) = image.size;
     let (nw, nh) = fit(width, height);
-    let small = if (u32::from(nw), u32::from(nh)) == (width, height) {
-        image
-    } else {
-        image.thumbnail_exact(u32::from(nw), u32::from(nh))
-    };
-    let rgba = small.into_rgba8().into_raw();
+    let rgba = scale::shrink(&image.raster, image.inks, nw, nh);
+    let mut pixels = rgba.as_chunks::<4>().0.iter();
+    let first = pixels.next();
+    if !image.complete && pixels.all(|p| Some(p) == first) {
+        return Err(Error::Undecodable);
+    }
     Thumbnail::new(nw, nh, width, height, rgba).map_err(|_| Error::Undecodable)
 }
 
@@ -130,7 +122,9 @@ pub fn confine() -> std::io::Result<()> {
 }
 
 /// The system calls the helper may make once confined, each but `read` and `write` with any
-/// arguments. Found by running every format through it under strace; anything else kills it.
+/// arguments. Found by running every format through it under strace, which shows `mmap`, `munmap`,
+/// `mremap`, `brk` and `exit_group`; the rest are the allocator's, a panic's and a signal's.
+/// Anything else kills it.
 const ALLOWED: [i64; 13] = [
     libc::SYS_mmap,
     libc::SYS_munmap,

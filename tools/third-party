@@ -9,8 +9,8 @@
 # dependencies, without build scripts' or proc macros' (`cargo tree`), each with the licence,
 # notice and copyright files of its package. Identical texts are printed once, with the crates
 # that carry them. GTK and the other system libraries are linked dynamically from the system and
-# not distributed. Every crate comes from crates.io (the gate's cargo-deny allows no other
-# source), so a package's files are in cargo's registry.
+# not distributed. A package's files are where cargo's metadata says; one of several in a git
+# repository (the paranoid-codecs crates) has its licence at the repository's root.
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -28,18 +28,35 @@ if [[ "${JACKSTAY_DEV_CONTAINER:-}" != 1 ]]; then
 fi
 
 cargo fetch --locked --quiet
-registry=$(printf '%s\n' "${CARGO_HOME:?}"/registry/src/index.crates.io-*)
-[[ -d "$registry" ]] || { printf 'no crates.io registry at %s\n' "$registry" >&2; exit 1; }
+# Each package's directory, by "name version"; the workspace's own have no source.
+declare -A dirs=()
+while IFS=$'\t' read -r package dir; do
+  [[ -z "${dirs[$package]:-}" ]] || { printf '%s: from two sources\n' "$package" >&2; exit 1; }
+  dirs[$package]=$dir
+done < <(cargo metadata --locked --format-version 1 --filter-platform x86_64-unknown-linux-gnu \
+  | perl -MJSON::PP -0777 -ne 'for (@{ decode_json($_)->{packages} }) {
+      next unless defined $_->{source};
+      print "$_->{name} $_->{version}\t", $_->{manifest_path} =~ s{/Cargo\.toml$}{}r, "\n";
+    }')
+((${#dirs[@]} > 0)) || { printf 'cargo metadata listed no packages\n' >&2; exit 1; }
 
-# "name version<TAB>licence", one a crate, sorted; the workspace's own (a path) left out, and the
-# blank lines between the three programs' trees.
+# "name version<TAB>licence", one a crate, sorted; the workspace's own (a path) left out, a git
+# source's URL dropped, and the blank lines between the three programs' trees.
 crates=$(cargo tree --locked -e normal,no-proc-macro --target x86_64-unknown-linux-gnu \
   -p jackstayd -p jackstay -p jackstay-ui --prefix none --format $'{p}\t{l}' \
-  | sed -E 's/ \(\*\)$//; s/^([^ ]+) v/\1 /' | grep -v -e ' (/' -e '^$' | LC_ALL=C sort -u)
+  | sed -E 's/ \(\*\)$//; s/^([^ ]+) v/\1 /; s/ \(https:[^)]*\)//' | grep -v -e ' (/' -e '^$' | LC_ALL=C sort -u)
 [[ -n "$crates" ]] || { printf 'cargo tree listed no crates\n' >&2; exit 1; }
 
 texts=$(mktemp -d)
 trap 'rm -rf "$texts"' EXIT
+# The licence, notice and copyright files in directory $1, each ended by a NUL.
+licence_files() {
+  find "$1" -maxdepth 1 -type f -regextype posix-extended \
+    -iregex '.*/(licen[cs]e|copying|notice|copyright|third-party-notices)([-._][^/]*)?' -print0 | LC_ALL=C sort -z
+}
+has_licence() {
+  licence_files "$1" | tr '\0' '\n' | grep -qiE '/(licen[cs]e|copying)[^/]*$'
+}
 notices() {
   cat <<'EOF'
 # Third-party notices
@@ -58,16 +75,22 @@ EOF
     name=${package% *}
     version=${package#* }
     printf '| %s | %s | %s |\n' "$name" "$version" "${licence:-unknown}"
-    dir=$registry/$name-$version
-    [[ -d "$dir" ]] || { printf '%s: not in the registry\n' "$dir" >&2; return 1; }
-    local found=0
+    dir=${dirs[$package]:-}
+    [[ -d "$dir" ]] || { printf '%s: no directory for it\n' "$package" >&2; return 1; }
+    # From the crate's directory up to one with a licence, or the top of what cargo unpacked or
+    # checked out, which it marks with .cargo-ok.
+    local found=0 walked=("$dir")
+    while [[ ! -e "$dir/.cargo-ok" ]] && ! has_licence "$dir"; do
+      dir=${dir%/*}
+      [[ "$dir" == "$CARGO_HOME"/* ]] || { printf '%s: no .cargo-ok above it\n' "$package" >&2; return 1; }
+      walked+=("$dir")
+    done
     while IFS= read -r -d '' file; do
       found=1
       sum=$(sed -e 's/[[:space:]]*$//' "$file" | sha256sum | cut -c1-64)
       [[ -f "$texts/$sum" ]] || sed -e 's/[[:space:]]*$//' "$file" >"$texts/$sum"
       printf '%s %s (%s)\n' "$name" "$version" "${file##*/}" >>"$texts/$sum.users"
-    done < <(find "$dir" -maxdepth 1 -type f -regextype posix-extended \
-      -iregex '.*/(licen[cs]e|copying|notice|copyright)([-._][^/]*)?' -print0 | LC_ALL=C sort -z)
+    done < <(for dir in "${walked[@]}"; do licence_files "$dir"; done)
     if ((!found)); then
       line="(No licence file in the package; its manifest says ${licence:-nothing}.)"
       sum=$(printf '%s' "$line" | sha256sum | cut -c1-64)

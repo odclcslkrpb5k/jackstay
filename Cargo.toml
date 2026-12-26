@@ -22,12 +22,30 @@ pedantic = { level = "warn", priority = -1 }
 dbg_macro = "deny"
 
 [workspace.dependencies]
+# The family's codecs, one full commit for all, moved by reading their diff (docs/family.md).
+# Never paranoid-jpeg's `threads`: the thumbnail helper may not create one. The gate checks both.
+paranoid-bmp = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
+paranoid-gif = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
+paranoid-jpeg = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
+paranoid-pixels = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
+paranoid-png = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
+paranoid-webp = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 
 # Unoptimised, these take a second for 15 MB, and tests hash hundreds.
 [profile.dev.package]
 jackstay-sha256.opt-level = 3
 sha2.opt-level = 3
+# Thumbnails too: their tests decode images as large as the limit. Overflow checks stay on.
+jackstay-thumbnail.opt-level = 3
+paranoid-bmp.opt-level = 3
+paranoid-gif.opt-level = 3
+paranoid-inflate.opt-level = 3
+paranoid-jpeg.opt-level = 3
+paranoid-lzw.opt-level = 3
+paranoid-pixels.opt-level = 3
+paranoid-png.opt-level = 3
+paranoid-webp.opt-level = 3
 
 [profile.release]
 overflow-checks = true

@@ -131,6 +131,16 @@ plant_ledger_stale_row() {
   sed -i 's/^<!-- ledger:other end -->$/| `left-pad` | 1.0.0 | tests |\n&/' docs/dependencies.md
 }
 
+# paranoid-jpeg with threads, which the thumbnail helper's filter kills.
+plant_codec_threads() {
+  sed -i -E '/^paranoid-jpeg = /s/ \}$/, features = ["threads"] }/' Cargo.toml
+}
+# A pin by a short hash, in the manifest and the lockfiles alike, so that `--locked` accepts it.
+plant_codec_pin_short() {
+  sed -i -E 's/^(paranoid-.*rev = "[0-9a-f]{7})[0-9a-f]{33}"/\1"/' Cargo.toml
+  sed -i -E 's/(\?rev=[0-9a-f]{7})[0-9a-f]{33}#/\1#/' Cargo.lock crates/thumbnail/fuzz/Cargo.lock
+}
+
 # The plants that run tests (failing_test, empty_fuzz_corpus, empty_store_fuzz_corpus, and
 # failing_daemon_test, which runs all of them) sit at indices 10, 13, 15 and 16, so
 # `--shard K/4` gives each a shard of its own.
@@ -144,7 +154,7 @@ plants=(
   "unchecked_arithmetic_in_parser|clippy|arithmetic operation that can potentially result in unexpected side-effects"
   "dbg_in_test|clippy|the .dbg!. macro is intended as a debugging tool"
   "crate_without_workspace_lints|workspace lints reach every crate|crates/planted/Cargo.toml: missing"
-  "lockfile_drift|clippy|cannot update the lock file .* because --locked was passed"
+  "lockfile_drift|codecs pinned, without threads|cannot update the lock file .* because --locked was passed"
   "hidden_character|hidden characters|crates/proto/src/lib.rs:[0-9]+: hidden character"
   "hidden_character_after_latin1|hidden characters|crates/proto/src/lib.rs:[0-9]+: hidden character"
   "unformatted|format|^Diff in .*/crates/proto/src/lib.rs"
@@ -164,6 +174,8 @@ plants=(
   "ledger_unsafe_understated|dependency ledger|ring 0\.17\.14 says \"0\", measured \"[1-9][0-9]*\""
   "ledger_review_missing|dependency ledger|seccompiler 0\.5\.0 has unsafe, build-time or native code and no review"
   "ledger_stale_row|dependency ledger|left-pad 1\.0\.0 is not in the other graph"
+  "codec_threads|codecs pinned, without threads|paranoid-jpeg is built with threads"
+  "codec_pin_short|codecs pinned, without threads|not pinned to a full commit"
 )
 
 shard=""

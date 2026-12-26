@@ -226,9 +226,13 @@ The popup shows a thumbnail of each image entry (docs/ui.md, "Thumbnails"); the 
   `mremap`, `mprotect`, `brk`, `madvise`), `futex`, `getrandom`, signal masks and returns, and
   exiting. So a decoder bug made to run an attacker's code still cannot open, change or delete a
   file, signal or start a process, use a socket, or touch a descriptor it inherited
-  (`crates/thumbnail/tests/confine.rs` tries each). Then pure-Rust decoders (the
-  `image` crate: PNG, JPEG, WebP, GIF, BMP; nothing else is looked at), allocating at most
-  256 MiB, scale it to fit 128 by 64 pixels, never up. Exit 0 with a thumbnail, 1 with none, 2
+  (`crates/thumbnail/tests/confine.rs` tries each). Then paranoid-codecs
+  (docs/family.md, slice 4) decodes it: PNG, JPEG, WebP, GIF or BMP, told by its first bytes;
+  nothing else is looked at. An image that would take over 256 MiB decoded is refused from its
+  header, and one that needs more than about 5 s of work when it gets there. It is scaled to fit 128
+  by 64 pixels, never up, each pixel the average of what it covers, weighted by alpha. Of an
+  animation, the first frame; EXIF orientation and colour profiles are ignored. An image cut short
+  or damaged is shown as far as it decoded, unless that is one colour throughout. Exit 0 with a thumbnail, 1 with none, 2
   if it could not confine itself or do its I/O.
 - **What the daemon trusts.** Nothing of the helper's but a whole, valid encoding from a helper
   that exited 0: it is read up to its largest size and decoded with the control protocol's own
@@ -373,7 +377,8 @@ message can leak contents; `dbg!` is denied workspace wide (clippy `dbg_macro`, 
 ## Dependencies this adds
 
 Each to be justified in `docs/dependencies.md`: `toml` with `serde` for configuration;
-`signal-hook` for the signal pipe; `image`, in `crates/thumbnail`, for thumbnails. Blob names are
+`signal-hook` for the signal pipe; paranoid-codecs, in `crates/thumbnail`, for thumbnails (until
+docs/family.md slice 4, `image`). Blob names are
 SHA-256 from our own `crates/sha256` (until docs/family.md slice 2, `sha2`'s).
 
 ## Red team

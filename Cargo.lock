@@ -680,6 +680,12 @@ dependencies = [
  "image",
  "jackstay-proto",
  "libc",
+ "paranoid-bmp",
+ "paranoid-gif",
+ "paranoid-jpeg",
+ "paranoid-pixels",
+ "paranoid-png",
+ "paranoid-webp",
  "proptest",
  "rustix",
  "seccompiler",
@@ -861,6 +867,63 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
+]
+
+[[package]]
+name = "paranoid-bmp"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=d8d6697a38812de82b272b916b066b90de6f6a3d#d8d6697a38812de82b272b916b066b90de6f6a3d"
+dependencies = [
+ "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-gif"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=d8d6697a38812de82b272b916b066b90de6f6a3d#d8d6697a38812de82b272b916b066b90de6f6a3d"
+dependencies = [
+ "paranoid-lzw",
+ "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-inflate"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=d8d6697a38812de82b272b916b066b90de6f6a3d#d8d6697a38812de82b272b916b066b90de6f6a3d"
+
+[[package]]
+name = "paranoid-jpeg"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=d8d6697a38812de82b272b916b066b90de6f6a3d#d8d6697a38812de82b272b916b066b90de6f6a3d"
+dependencies = [
+ "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-lzw"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=d8d6697a38812de82b272b916b066b90de6f6a3d#d8d6697a38812de82b272b916b066b90de6f6a3d"
+
+[[package]]
+name = "paranoid-pixels"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=d8d6697a38812de82b272b916b066b90de6f6a3d#d8d6697a38812de82b272b916b066b90de6f6a3d"
+
+[[package]]
+name = "paranoid-png"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=d8d6697a38812de82b272b916b066b90de6f6a3d#d8d6697a38812de82b272b916b066b90de6f6a3d"
+dependencies = [
+ "paranoid-inflate",
+ "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-webp"
+version = "0.1.0"
+source = "git+https://github.com/odclcslkrpb5k/paranoid-codecs?rev=d8d6697a38812de82b272b916b066b90de6f6a3d#d8d6697a38812de82b272b916b066b90de6f6a3d"
+dependencies = [
+ "paranoid-pixels",
 ]
 
 [[package]]

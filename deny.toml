@@ -20,6 +20,8 @@ wildcards = "deny"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# The family's codecs, pinned to a full commit (the gate's "codecs pinned" step).
+allow-git = ["https://github.com/odclcslkrpb5k/paranoid-codecs"]
 
 # libFuzzer's own C++ sources, bundled by libfuzzer-sys, are under NCSA (permissive).
 # Fuzz builds only; nothing shipped links it. See docs/dependencies.md.

@@ -2,8 +2,8 @@
 
 How Jackstay comes to hold the family's line (paranoid-codecs, Mainsheet, Cartouche): no `unsafe`,
 and nothing third-party that is not justified, the default being to build it ourselves. Status:
-**accepted 2026-12-23** (owner), red-teamed twice (passes 1 and 2, at the end). Slices 1 and 2
-built (2026-12-23); the counts below are from a7ebe3f, and the ledger (docs/dependencies.md) holds the
+**accepted 2026-12-23** (owner), red-teamed twice (passes 1 and 2, at the end). Slices 1, 2
+and 4 built (4 on 2026-12-25); the counts below are from a7ebe3f, and the ledger (docs/dependencies.md) holds the
 current ones.
 
 Open, for the owner when the slice starts: in slice 3, whether a `config.toml` the new parser
@@ -125,33 +125,44 @@ Each is its own commit, gated, shipped on the owner's word.
      does not restart (docs/daemon.md, "Exit statuses"). The two-sided test is what prevents it;
      the owner decides whether, on top, a refused file should start with the defaults and say so
      in the journal and `jackstay status`.
-4. **Thumbnails from paranoid-codecs, where they are at least as good.** First a measured
-   comparison on Jackstay's own needs, written here before anything changes:
-   - correctness, within a stated tolerance rather than equal pixels (scaling in the DCT domain,
-     16-bit to 8-bit rounding and the 2×2 pyramid all differ from `image`'s full decode and
-     `thumbnail_exact`): PngSuite, our thumbnail corpus, and images copied from Firefox, Chrome,
-     LibreOffice and screenshots; 16-bit, palette, interlaced and animated PNGs; baseline,
-     progressive and CMYK JPEGs; GIF's first frame; anything now decoded that would no longer be,
-     and the other way, damaged images the codecs return in part where `image` fails;
-   - the work the codecs leave to us, as new code with its own tests: a GIF's first frame placed
-     on its screen, JPEG's CMYK and YCCK converted, grey and grey-alpha expanded to RGBA, and the
-     scale chosen with `Scale::covering` for the 128×64 box, never a flat 1/8;
-   - the helper's seccomp filter: it kills any call not on its list, `clone` among them, so
-     `paranoid-jpeg`'s `threads` feature stays off, which the gate checks as Mainsheet's does, and
-     the allowlist is found again under strace for each new decoder;
-   - limits: the 256 MiB decode allowance held before allocating, an 8K screenshot decoded;
-   - time and memory under the helper's limits (5 s, 1 GiB), on an 8K PNG and JPEG, against
-     `image` in the build we ship (its SIMD on);
-   - what we gain: `paranoid-jpeg` decodes straight to 1/8 scale, the thumbnail's need.
-   The decoders that meet all of it replace `image`'s for their format; `image` keeps the rest
-   (WebP and BMP for now, with only those features on, which drops `png`, `zune-jpeg`, `gif` and
-   their crates from the shipped graph, while `moxcms`, `pxfm`, `num-traits`, `bytemuck` and
-   `byteorder-lite` stay with `image`; `jackstayd`'s tests keep `image` with `png` as a
-   dev-dependency). Every shortfall goes to the owner, for the codecs (AD-7: reported, not patched
-   here). The pin is one full commit, reviewed by reading the codecs' diff when it moves
-   (Mainsheet's practice), with the tooling it needs: `allow-git` for that one repository in
-   `deny.toml`, `tools/third-party` reading git sources through `cargo metadata`, and the
-   thumbnail fuzz crate's lockfile.
+4. **Thumbnails from paranoid-codecs (Substitute).** Built 2026-12-25: PNG, JPEG, GIF, WebP and
+   BMP, all five, so `image` and the 20 crates it brought leave the programs (9 of the 21 with
+   `unsafe`, 1,073 uses); it stays as a dev-dependency, to make the tests' images. The rule was a
+   decoder at least as good, measured first. Measured on athena at codecs commit `d8d6697a`,
+   against `image` 0.25.10 as we shipped it:
+   - **Pixels, at full size:** 524 files (PngSuite, BMP Suite, libwebp's test files, and generated
+     ones of every kind: 16-bit, palette, interlaced and animated PNGs; baseline, progressive,
+     grey and CMYK JPEGs), 442 identical in every pixel. The rest: 16-bit PNGs, odd BMP bit depths
+     and ImageMagick's CMYK by 1 of 255; BMPs whose run-length coding skips pixels; a GIF frame
+     that reaches past its screen, which now grows, as in browsers. All 16 images at 4K and 8K, and
+     the 5 made by Chrome and Firefox, identical. LibreOffice's image exports were not tried (the
+     container's has none).
+   - **What is accepted:** nothing lost in those files, and 36 gained (2 of PngSuite, 17 of BMP
+     Suite, 17 damaged ones, now shown in part). Of the 1,260 images in our fuzz corpus, 226 gained
+     and 40 lost, each of the 40 a corrupt file the fuzzer made. One more now accepted is no gain:
+     Synergy's malformed bitmap (a 108-byte header, its pixels at 54, so pixels where the colour
+     masks should be) was refused and is now shown in false colours. Only Synergy makes it; for
+     the codecs' owner.
+   - **Time and memory, in the confined helper** (`image` → codecs): 8K PNG photo 0.39 → 0.37 s,
+     8K screenshot 0.20 → 0.19 s, 8K JPEG 0.28 → 0.05 s and 108 → 9 MB, 8K progressive JPEG
+     0.36 → 0.17 s, 8K WebP 1.06 → 0.56 s, 8K BMP 0.26 → 0.16 s; the slowest against `image`, a 4K
+     lossless WebP, 0.12 → 0.14 s. Colour images of the largest size accepted (67 to 89
+     megapixels) took at most 1.8 s and 636 MB, of 5 s and 1 GiB. Not the most possible: a PNG
+     interlaced at 16 bits a channel is held at that depth too, about 805 MB by arithmetic, and one
+     that passed 1 GiB would be refused, not shown.
+   - **System calls once confined,** under strace, every format: `read`, `brk`, `mmap`, `mremap`,
+     `munmap`, `exit_group`, and the helper's `write`. The filter keeps its list: the others on it
+     are the allocator's, a panic's and a signal's, and reach nothing outside the process.
+   - **Ours, and tested as such** (`crates/thumbnail`): the format told by its first bytes, the
+     limits, a GIF's frame on its screen, CMYK to RGB, grey to RGBA, and the scaler, which a property
+     test holds equal to an average computed independently. `thumbnail_exact`, before it, was up to 12
+     levels off on a screenshot and let the colour under transparent pixels show.
+   - **A JPEG is decoded at the smallest scale that covers four times the thumbnail,** by
+     `Scale::covering`. At one time the error reached 27.8 levels; at four, 15.8 at most and 1.0 on
+     average (`image`: 12.3 and 1.2), for a sixth of a full decode's time.
+   - **The pin** is one full commit, moved by reading the codecs' diff. The gate checks that every
+     lockfile holds it in full, and that `paranoid-jpeg`'s `threads` is off: the filter kills
+     `clone`. A plant proves each.
 5. **The UI on paranoid-ui (Eliminate GTK's 35 crates).** `jackstay-ui` is rewritten on the
    toolkit, behind the same control socket, so the daemon and the protocol do not change.
    - **What it brings instead** (its docs/dependencies.md, read 2026-12-23 at `4841b94`):
@@ -276,8 +287,8 @@ grows by (to be measured with slice 2).
 
 - The link without its stack (owner, above).
 - The thumbnail helper with no third-party code (its own system calls, its own seccomp filter,
-  like Mainsheet's render helper): possible once every format it decodes comes from
-  paranoid-codecs, since `image` would otherwise stay in it.
+  like Mainsheet's render helper): possible since slice 4, as every format it decodes comes from
+  paranoid-codecs.
 - `seccompiler` and `libc` stay with the helper until then, in the ledger.
 
 ## Red team
