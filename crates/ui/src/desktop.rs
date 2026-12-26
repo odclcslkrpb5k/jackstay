@@ -1,6 +1,6 @@
-//! What the settings window reads and changes (docs/ui.md, "Settings"), without GTK: the daemon's
-//! `config.toml`, the popup's hotkey in Xfce's keyboard shortcuts, and whether Jackstay starts at
-//! login. Run on a thread of its own, since each step may wait on another program.
+//! What the settings window reads and changes (docs/ui.md, "Settings"), without the toolkit: the
+//! daemon's `config.toml`, the popup's hotkey in Xfce's keyboard shortcuts, and whether Jackstay
+//! starts at login. Run on a thread of its own, since each step may wait on another program.
 
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};

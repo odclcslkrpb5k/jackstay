@@ -1,4 +1,4 @@
-//! The daemon, asked from a thread of its own (docs/ui.md, "Threads"): the GTK thread never waits
+//! The daemon, asked from a thread of its own (docs/ui.md, "Threads"): the UI's thread never waits
 //! on the socket, so a stalled daemon cannot freeze the desktop's popup.
 
 use std::path::{Path, PathBuf};

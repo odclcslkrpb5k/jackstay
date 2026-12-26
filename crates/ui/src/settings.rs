@@ -2,14 +2,14 @@
 //! daemon reads from `config.toml` as it starts, the popup's hotkey, and starting at login.
 //! Nothing changes until Save; reading and saving run on a thread of their own (`desktop`).
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::mpsc::{self, Sender};
 
-use gtk::gdk::keys::constants as k;
-use gtk::prelude::*;
-use gtk::{gdk, glib};
+use paranoid_ui::{
+    Button, Column, Entry, Grid, Hotkey, Id, Key, Label, Moment, Panel, Program, Row, Toggle, Ui,
+    UiError, Window, WindowId,
+};
 
+use crate::app::Message;
 use crate::desktop::{self, Changes, Loaded, Places};
 use crate::form::{self, Fields, RANGES};
 
@@ -19,7 +19,26 @@ pub const TITLE: &str = "Jackstay settings";
 const LIMITS_NOTE: &str = "Saving restarts jackstayd to apply these. Lowering a limit drops the \
                            oldest entries beyond it; lowering the largest item kept drops saved \
                            entries bigger than it.";
-const PRESS: &str = "Press the keys… (Esc cancels)";
+const NO_XFCONF: &str = "xfconf-query could not be run";
+const NO_ENTRY: &str =
+    "No autostart entry (tools/install writes ~/.config/autostart/jackstay.desktop)";
+
+/// The width, in pixels, that the texts are wrapped to.
+const TEXT_WIDTH: u16 = 420;
+
+/// What the user does in the window, or asks of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    /// Asked for: `jackstay settings`, or the tray's item.
+    Show,
+    /// Cancel, Escape, or the window manager's button.
+    Close,
+    /// Asks for the hotkey's keys, and these are they.
+    Change,
+    Pressed(Hotkey),
+    Unbind,
+    Save,
+}
 
 /// The warning shown while `config.toml` cannot be used, for the reason `why`.
 #[must_use]
@@ -43,7 +62,7 @@ pub enum Task {
 }
 
 /// What came of a task.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Finished {
     Loaded {
         loaded: Box<Loaded>,
@@ -86,302 +105,179 @@ enum Asked {
     Keys(Option<String>),
 }
 
-#[derive(Debug, Default)]
-struct State {
+/// The window's widgets, while it is open.
+#[derive(Debug, Clone, Copy)]
+struct Open {
+    id: WindowId,
+    widgets: Widgets,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Widgets {
+    /// Shown while `config.toml` cannot be used, saying `why_refused`.
+    refused: Id<Panel>,
+    why_refused: Id<Label>,
+    entries: Number,
+    size: Number,
+    pinned: Number,
+    target: Number,
+    per_copy: Number,
+    hotkey: Id<Button<Message>>,
+    change: Id<Button<Message>>,
+    unbind: Id<Button<Message>>,
+    login: Id<Toggle<Message>>,
+    status: Id<Label>,
+    save: Id<Button<Message>>,
+}
+
+type Number = Id<Entry<Message>>;
+
+#[derive(Debug)]
+pub struct Settings {
+    places: Places,
+    tasks: Sender<Task>,
+    open: Option<Open>,
     loaded: Option<Loaded>,
-    /// The hotkey as shown: the first of those bound.
+    /// What the fields hold, as of when the window was filled or closed: it opens with these.
+    fields: Fields,
+    login: bool,
+    /// The hotkey as shown: the first of those bound, or what was asked for since.
     hotkey: Option<String>,
     /// The keys asked for (none to remove it), once changed: only then is the hotkey saved, so a
     /// save of something else never touches the bindings (there may be several, from
     /// `tools/install`).
     asked: Asked,
-    capturing: bool,
-    /// Asked to show; shown once read.
+    /// What the status line says.
+    said: String,
+    /// Asked to show; shown once read, as the answer to what the user did at this moment.
     pending: bool,
+    moment: Option<Moment>,
     saving: bool,
-}
-
-#[derive(Debug)]
-pub struct Settings {
-    window: gtk::Window,
-    /// Shown while `config.toml` cannot be used, saying `why_refused`.
-    refused: gtk::InfoBar,
-    why_refused: gtk::Label,
-    entries: gtk::SpinButton,
-    size: gtk::SpinButton,
-    pinned: gtk::SpinButton,
-    target: gtk::SpinButton,
-    per_copy: gtk::SpinButton,
-    hotkey: gtk::Label,
-    change: gtk::Button,
-    unbind: gtk::Button,
-    login: gtk::CheckButton,
-    status: gtk::Label,
-    save: gtk::Button,
-    places: Places,
-    tasks: Sender<Task>,
-    state: RefCell<State>,
-}
-
-/// A spin button for whole numbers in `range`.
-fn spin(range: (u64, u64)) -> gtk::SpinButton {
-    let s = gtk::SpinButton::with_range(float(range.0), float(range.1), 1.0);
-    s.set_digits(0);
-    s.set_numeric(true);
-    s.set_activates_default(true);
-    s
-}
-
-/// `n` as a float, exactly for any field's value (all below 2^53), without a lossy cast.
-fn float(n: u64) -> f64 {
-    let high = u32::try_from(n >> 32).unwrap_or(u32::MAX);
-    let low = u32::try_from(n & 0xFFFF_FFFF).unwrap_or(0);
-    f64::from(high) * 4_294_967_296.0 + f64::from(low)
-}
-
-/// A spin button's whole value.
-fn whole(s: &gtk::SpinButton) -> u64 {
-    s.update();
-    // Shown with no digits, so its text is the whole number.
-    format!("{:.0}", s.value()).parse().unwrap_or(0)
-}
-
-/// A labelled row of `grid`.
-fn row(grid: &gtk::Grid, at: i32, label: &str, widget: &impl IsA<gtk::Widget>, unit: &str) {
-    let l = gtk::Label::with_mnemonic(label);
-    l.set_xalign(0.0);
-    l.set_mnemonic_widget(Some(widget));
-    grid.attach(&l, 0, at, 1, 1);
-    grid.attach(widget, 1, at, 1, 1);
-    if !unit.is_empty() {
-        let u = gtk::Label::new(Some(unit));
-        u.set_xalign(0.0);
-        grid.attach(&u, 2, at, 1, 1);
-    }
-}
-
-fn section(title: &str) -> (gtk::Frame, gtk::Grid) {
-    let frame = gtk::Frame::new(None);
-    let label = gtk::Label::new(None);
-    label.set_markup(&format!("<b>{}</b>", glib::markup_escape_text(title)));
-    frame.set_label_widget(Some(&label));
-    frame.set_shadow_type(gtk::ShadowType::None);
-    let grid = gtk::Grid::new();
-    grid.set_row_spacing(6);
-    grid.set_column_spacing(12);
-    grid.set_margin_start(12);
-    grid.set_margin_top(6);
-    frame.add(&grid);
-    (frame, grid)
-}
-
-/// The bar for a [`warning`], hidden, and the label in it.
-fn warning_bar() -> (gtk::InfoBar, gtk::Label) {
-    let bar = gtk::InfoBar::new();
-    bar.set_message_type(gtk::MessageType::Warning);
-    let label = gtk::Label::new(None);
-    label.set_xalign(0.0);
-    label.set_line_wrap(true);
-    // A long key has no spaces to break at.
-    label.set_line_wrap_mode(gtk::pango::WrapMode::WordChar);
-    label.set_max_width_chars(56);
-    bar.content_area().pack_start(&label, true, true, 0);
-    label.show();
-    // Shown and hidden by `warn`, not with the rest of the window.
-    bar.set_no_show_all(true);
-    (bar, label)
-}
-
-/// What the hotkey `keys` is shown as.
-fn key_label(keys: Option<&str>) -> String {
-    let Some(keys) = keys else { return "None".to_owned() };
-    let (key, mods) = gtk::accelerator_parse(keys);
-    gtk::accelerator_get_label(key, mods)
-        .map(|l| l.to_string())
-        .filter(|l| !l.is_empty())
-        .unwrap_or_else(|| keys.to_owned())
-}
-
-/// The modifiers a hotkey of `keyval` pressed with `state` is named with, or `None` if it would
-/// take a key people type: a hotkey needs Ctrl, Alt or Super, unless it is a function key.
-#[must_use]
-pub fn hotkey_modifiers(keyval: u32, state: gdk::ModifierType) -> Option<gdk::ModifierType> {
-    use gdk::ModifierType as M;
-    // The default accelerator mask (`gtk_accelerator_get_default_mod_mask`), which needs no
-    // display. X reports Super as Mod4, which that mask leaves out; Xfce names it <Super>.
-    let mut mods = state
-        & (M::CONTROL_MASK
-            | M::SHIFT_MASK
-            | M::MOD1_MASK
-            | M::SUPER_MASK
-            | M::HYPER_MASK
-            | M::META_MASK);
-    if state.contains(M::MOD4_MASK) {
-        mods |= M::SUPER_MASK;
-    }
-    let function = (*k::F1..=*k::F35).contains(&keyval);
-    (function || mods.intersects(M::CONTROL_MASK | M::MOD1_MASK | M::SUPER_MASK)).then_some(mods)
 }
 
 /// Whether two of Xfce's key names mean the same keys (`<Primary>` and `<Control>` do).
 fn same_keys(a: &str, b: &str) -> bool {
-    let (a, b) = (gtk::accelerator_parse(a), gtk::accelerator_parse(b));
-    a.0 != 0 && a == b
+    matches!((a.parse::<Hotkey>(), b.parse::<Hotkey>()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Whether a hotkey may be these keys: it needs Ctrl, Alt or Super, unless it is a function key,
+/// or it would take a key people type.
+#[must_use]
+pub fn is_allowed(keys: Hotkey) -> bool {
+    let held = keys.held();
+    held.ctrl || held.alt || held.logo || keys.is_function_key()
 }
 
 impl Settings {
     #[must_use]
-    pub fn new(places: Places, tasks: Sender<Task>) -> Rc<Self> {
-        let window = gtk::Window::new(gtk::WindowType::Toplevel);
-        window.set_title(TITLE);
-        window.set_icon_name(Some(crate::tray::ICON));
-        window.set_resizable(false);
-        window.set_position(gtk::WindowPosition::Center);
-        let column = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        column.set_border_width(12);
-
-        let (refused, why_refused) = warning_bar();
-        column.pack_start(&refused, false, false, 0);
-
-        let (history, grid) = section("History");
-        let entries = spin(RANGES.entries);
-        let size = spin(RANGES.size_mib);
-        let pinned = spin(RANGES.pinned);
-        row(&grid, 0, "_Entries kept", &entries, "unpinned");
-        row(&grid, 1, "Si_ze kept", &size, "MiB, unpinned");
-        row(&grid, 2, "_Pinned entries", &pinned, "at most");
-        let (capture, grid) = section("Copying");
-        let target = spin(RANGES.target_mib);
-        let per_copy = spin(RANGES.entry_mib);
-        row(&grid, 0, "Largest _item kept", &target, "MiB");
-        row(&grid, 1, "_Most kept from one copy", &per_copy, "MiB");
-        let note = gtk::Label::new(Some(LIMITS_NOTE));
-        note.set_xalign(0.0);
-        note.set_line_wrap(true);
-        note.set_max_width_chars(56);
-        note.style_context().add_class("dim-label");
-
-        let (desktop, grid) = section("Desktop");
-        let keys = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let hotkey = gtk::Label::new(None);
-        hotkey.set_xalign(0.0);
-        hotkey.set_width_chars(16);
-        let change = gtk::Button::with_mnemonic("Chan_ge…");
-        let unbind = gtk::Button::with_mnemonic("_Remove");
-        keys.pack_start(&hotkey, true, true, 0);
-        keys.pack_start(&change, false, false, 0);
-        keys.pack_start(&unbind, false, false, 0);
-        row(&grid, 0, "History hot_key", &keys, "");
-        let login = gtk::CheckButton::with_mnemonic("Start at _login");
-        grid.attach(&login, 0, 1, 2, 1);
-
-        let status = gtk::Label::new(None);
-        status.set_xalign(0.0);
-        status.set_line_wrap(true);
-        status.set_max_width_chars(56);
-        let buttons = gtk::ButtonBox::new(gtk::Orientation::Horizontal);
-        buttons.set_layout(gtk::ButtonBoxStyle::End);
-        buttons.set_spacing(6);
-        let cancel = gtk::Button::with_mnemonic("_Cancel");
-        let save = gtk::Button::with_mnemonic("_Save");
-        save.set_can_default(true);
-        buttons.add(&cancel);
-        buttons.add(&save);
-        for w in [history.upcast_ref::<gtk::Widget>(), capture.upcast_ref(), note.upcast_ref()] {
-            column.pack_start(w, false, false, 0);
-        }
-        column.pack_start(&desktop, false, false, 0);
-        column.pack_start(&status, false, false, 0);
-        column.pack_end(&buttons, false, false, 0);
-        window.add(&column);
-        save.grab_default();
-
-        let settings = Rc::new(Settings {
-            window,
-            refused,
-            why_refused,
-            entries,
-            size,
-            pinned,
-            target,
-            per_copy,
-            hotkey,
-            change,
-            unbind,
-            login,
-            status,
-            save,
+    pub fn new(places: Places, tasks: Sender<Task>) -> Self {
+        Settings {
             places,
             tasks,
-            state: RefCell::new(State::default()),
-        });
-        let s = Rc::clone(&settings);
-        settings.change.connect_clicked(move |_| s.capture());
-        let s = Rc::clone(&settings);
-        settings.unbind.connect_clicked(move |_| s.set_hotkey(None));
-        let s = Rc::clone(&settings);
-        settings.save.connect_clicked(move |_| s.save());
-        let s = Rc::clone(&settings);
-        cancel.connect_clicked(move |_| s.close());
-        let s = Rc::clone(&settings);
-        settings.window.connect_key_press_event(move |_, key| s.key(key));
-        let s = Rc::clone(&settings);
-        settings.window.connect_delete_event(move |_, _| {
-            s.close();
-            glib::Propagation::Stop
-        });
-        settings
+            open: None,
+            loaded: None,
+            fields: form::fields(&jackstayd::config::Config::default()),
+            login: false,
+            hotkey: None,
+            asked: Asked::Unchanged,
+            said: String::new(),
+            pending: false,
+            moment: None,
+            saving: false,
+        }
     }
 
-    /// `jackstay settings`, or the tray's item: reads the settings, and shows them once read.
-    pub fn request(&self) {
-        if self.window.is_visible() {
-            self.window.present();
+    /// What the user did in the window `from`, or asked of it from elsewhere.
+    ///
+    /// # Errors
+    /// The toolkit's, which it says never come in practice.
+    pub fn event(
+        &mut self,
+        program: &mut Program<Message>,
+        from: Option<WindowId>,
+        event: Event,
+    ) -> Result<(), UiError> {
+        if event == Event::Show {
+            self.request(program);
+            return Ok(());
+        }
+        // From a window closed since, it is nothing.
+        let Some(open) = self.open.filter(|o| from == Some(o.id)) else { return Ok(()) };
+        match event {
+            Event::Show => Ok(()),
+            Event::Close => self.close(program),
+            Event::Change => {
+                self.say(program, String::new())?;
+                match program.window(open.id) {
+                    Some(ui) => ui.record_hotkey(open.widgets.hotkey),
+                    None => Ok(()),
+                }
+            }
+            Event::Pressed(keys) => self.pressed(program, open, keys),
+            Event::Unbind => self.set_hotkey(program, None),
+            Event::Save => self.save(program),
+        }
+    }
+
+    /// Reads the settings, and shows them once read.
+    fn request(&mut self, program: &mut Program<Message>) {
+        if let Some(open) = self.open {
+            program.raise(open.id);
             return;
         }
-        let pending = std::mem::replace(&mut self.state.borrow_mut().pending, true);
-        if !pending {
+        self.moment = program.moment();
+        if !std::mem::replace(&mut self.pending, true) {
             self.send(Task::Load { show: true });
         }
     }
 
-    /// A task's result, on the GTK thread.
-    pub fn finished(&self, finished: Finished) {
+    /// A task's result.
+    ///
+    /// # Errors
+    /// As [`Settings::event`].
+    pub fn finished(
+        &mut self,
+        program: &mut Program<Message>,
+        finished: Finished,
+    ) -> Result<(), UiError> {
         match finished {
             Finished::Loaded { loaded, show } => {
-                let asked = show && std::mem::take(&mut self.state.borrow_mut().pending);
-                if asked && !self.window.is_visible() {
-                    self.fill(*loaded);
-                    self.window.show_all();
-                } else {
-                    // Already showing (after a save that partly failed, or asked for during
-                    // one): what is now so is kept for the next save, and the fields and the
-                    // status keep what was asked and said.
-                    self.warn(loaded.config_problem.as_deref());
-                    self.state.borrow_mut().loaded = Some(*loaded);
-                }
-                if asked {
-                    self.window.present();
-                }
+                let asked = show && std::mem::take(&mut self.pending);
                 if !show {
                     // The reread after a failed save: saving again now starts from it.
-                    self.state.borrow_mut().saving = false;
-                    self.save.set_sensitive(true);
+                    self.saving = false;
                 }
+                if asked && self.open.is_none() {
+                    self.fill(*loaded);
+                    return self.open(program);
+                }
+                // Already showing (after a save that partly failed, or asked for during one): what
+                // is now so is kept for the next save, and the fields and the status keep what was
+                // asked and said.
+                self.loaded = Some(*loaded);
+                if let Some((ui, widgets)) = self.ui(program) {
+                    self.warn(ui, widgets)?;
+                    ui.set_enabled(widgets.save, !self.saving)?;
+                }
+                if let Some(open) = self.open.filter(|_| asked) {
+                    program.raise(open.id);
+                }
+                Ok(())
+            }
+            Finished::Saved(problems) if problems.is_empty() => {
+                self.saving = false;
+                self.close(program)
             }
             Finished::Saved(problems) => {
-                if problems.is_empty() {
-                    self.state.borrow_mut().saving = false;
-                    self.save.set_sensitive(true);
-                    self.close();
-                } else {
-                    // Shown again if closed meanwhile, so what did not happen is seen; Save
-                    // waits for the settings to be read again.
-                    self.status.set_text(&problems.join("\n"));
-                    self.window.show_all();
-                    self.window.present();
-                    self.send(Task::Load { show: false });
+                // Shown again if closed meanwhile, so what did not happen is seen; Save waits for
+                // the settings to be read again.
+                self.say(program, problems.join("\n"))?;
+                if self.open.is_none() {
+                    self.moment = None;
+                    self.open(program)?;
                 }
+                self.send(Task::Load { show: false });
+                Ok(())
             }
         }
     }
@@ -391,180 +287,267 @@ impl Settings {
         let _ = self.tasks.send(task);
     }
 
+    /// The window's widgets, while it is open.
+    fn ui<'a>(&self, program: &'a mut Program<Message>) -> Option<(&'a mut Ui<Message>, Widgets)> {
+        let open = self.open?;
+        program.window(open.id).map(|ui| (ui, open.widgets))
+    }
+
+    /// Changes the status line, now or for when the window opens.
+    fn say(&mut self, program: &mut Program<Message>, what: String) -> Result<(), UiError> {
+        self.said = what;
+        match self.ui(program) {
+            Some((ui, widgets)) => ui.set_text(widgets.status, &self.said),
+            None => Ok(()),
+        }
+    }
+
     /// Shows that `config.toml` cannot be used, and why, or nothing.
-    fn warn(&self, why: Option<&str>) {
-        self.why_refused.set_text(&why.map_or_else(String::new, warning));
-        self.refused.set_visible(why.is_some());
+    fn warn(&self, ui: &mut Ui<Message>, widgets: Widgets) -> Result<(), UiError> {
+        let why = self.loaded.as_ref().and_then(|l| l.config_problem.as_deref());
+        ui.set_text(widgets.why_refused, &why.map_or_else(String::new, warning))?;
+        ui.set_visible(widgets.refused, why.is_some())
     }
 
-    fn fill(&self, loaded: Loaded) {
-        let f = form::fields(&loaded.config);
-        for (spin, value) in [
-            (&self.entries, f.entries),
-            (&self.size, f.size_mib),
-            (&self.pinned, f.pinned),
-            (&self.target, f.target_mib),
-            (&self.per_copy, f.entry_mib),
-        ] {
-            spin.set_value(float(value));
-        }
-        self.status.set_text("");
-        self.warn(loaded.config_problem.as_deref());
-        let hotkeys = loaded.hotkeys(&self.places);
-        let readable = hotkeys.is_some();
-        for w in [&self.change, &self.unbind] {
-            w.set_sensitive(readable);
-        }
-        self.hotkey.set_tooltip_text((!readable).then_some("xfconf-query could not be run"));
-        self.login.set_active(loaded.login == Some(true));
-        self.login.set_sensitive(loaded.login.is_some());
-        self.login.set_tooltip_text(loaded.login.is_none().then_some(
-            "No autostart entry (tools/install writes ~/.config/autostart/jackstay.desktop)",
-        ));
-        {
-            let mut s = self.state.borrow_mut();
-            s.hotkey = hotkeys.and_then(|h| h.into_iter().next());
-            s.asked = Asked::Unchanged;
-            s.capturing = false;
-            s.loaded = Some(loaded);
-        }
-        self.show_hotkey();
-        self.entries.grab_focus();
+    /// What was read is what the window shows as it opens.
+    fn fill(&mut self, loaded: Loaded) {
+        self.fields = form::fields(&loaded.config);
+        self.login = loaded.login == Some(true);
+        self.hotkey = loaded.hotkeys(&self.places).and_then(|h| h.into_iter().next());
+        self.asked = Asked::Unchanged;
+        self.said.clear();
+        self.loaded = Some(loaded);
     }
 
-    fn show_hotkey(&self) {
-        let s = self.state.borrow();
-        if s.capturing {
-            self.hotkey.set_text(PRESS);
-        } else if s.loaded.as_ref().is_some_and(|l| l.shortcuts.is_none()) {
-            self.hotkey.set_text("Unknown");
+    fn open(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        let window = Window::new(TITLE)
+            .fixed()
+            .on_close(Message::Settings(Event::Close))
+            .answers(self.moment.take());
+        let opened = program.open(window, |ui| {
+            let widgets = build(ui, &self.fields)?;
+            self.warn(ui, widgets)?;
+            ui.set_text(widgets.status, &self.said)?;
+            ui.set_enabled(widgets.save, !self.saving)?;
+            ui.set_on(widgets.login, self.login)?;
+            if self.loaded.as_ref().is_none_or(|l| l.login.is_none()) {
+                ui.set_enabled(widgets.login, false)?;
+                ui.set_tip(widgets.login, NO_ENTRY)?;
+            }
+            self.show_hotkey(ui, widgets)?;
+            if self.loaded.as_ref().is_none_or(|l| l.shortcuts.is_none()) {
+                ui.set_text(widgets.hotkey, "Unknown")?;
+                ui.set_tip(widgets.hotkey, NO_XFCONF)?;
+                for button in [widgets.hotkey, widgets.change, widgets.unbind] {
+                    ui.set_enabled(button, false)?;
+                }
+            }
+            Ok(widgets)
+        })?;
+        self.open = opened.map(|(id, widgets)| Open { id, widgets });
+        Ok(())
+    }
+
+    fn show_hotkey(&self, ui: &mut Ui<Message>, widgets: Widgets) -> Result<(), UiError> {
+        let keys = self.hotkey.as_deref().map(|name| (name, name.parse::<Hotkey>()));
+        ui.set_hotkey(widgets.hotkey, keys.as_ref().and_then(|(_, k)| k.as_ref().ok().copied()))?;
+        match keys {
+            // Bound, but to a key without a name here: said as Xfce has it.
+            Some((name, Err(_))) => ui.set_text(widgets.hotkey, name),
+            _ => Ok(()),
+        }
+    }
+
+    fn set_hotkey(
+        &mut self,
+        program: &mut Program<Message>,
+        keys: Option<String>,
+    ) -> Result<(), UiError> {
+        self.hotkey.clone_from(&keys);
+        self.asked = Asked::Keys(keys);
+        match self.ui(program) {
+            Some((ui, widgets)) => self.show_hotkey(ui, widgets),
+            None => Ok(()),
+        }
+    }
+
+    /// The keys pressed when asked for: the hotkey, unless they cannot be one. Then the next are
+    /// waited for.
+    fn pressed(
+        &mut self,
+        program: &mut Program<Message>,
+        open: Open,
+        keys: Hotkey,
+    ) -> Result<(), UiError> {
+        let name = keys.to_string();
+        let shortcuts = self.loaded.as_ref().and_then(|l| l.shortcuts.as_deref());
+        let taken =
+            shortcuts.and_then(|s| desktop::taken(s, &name, &self.places.popup_command, same_keys));
+        let refused = if is_allowed(keys) {
+            taken.map(|what| format!("{} already {what}.", keys.label()))
         } else {
-            self.hotkey.set_text(&key_label(s.hotkey.as_deref()));
-        }
-    }
-
-    fn capture(&self) {
-        self.state.borrow_mut().capturing = true;
-        self.status.set_text("");
-        self.show_hotkey();
-    }
-
-    fn set_hotkey(&self, keys: Option<String>) {
-        {
-            let mut s = self.state.borrow_mut();
-            s.hotkey.clone_from(&keys);
-            s.asked = Asked::Keys(keys);
-            s.capturing = false;
-        }
-        self.show_hotkey();
-    }
-
-    fn stop_capturing(&self) {
-        self.state.borrow_mut().capturing = false;
-        self.show_hotkey();
-    }
-
-    /// The keys pressed while capturing: the hotkey, if they make one.
-    fn captured(&self, key: &gdk::EventKey) {
-        if key.is_modifier() {
-            return;
-        }
-        let keyval = key.keyval();
-        // Esc alone stops; with a modifier it can be a hotkey.
-        if keyval == k::Escape && (key.state() & gtk::accelerator_get_default_mod_mask()).is_empty()
-        {
-            self.stop_capturing();
-            return;
-        }
-        let Some(mods) = hotkey_modifiers(*keyval, key.state()) else {
-            self.status.set_text("A hotkey needs Ctrl, Alt or Super (or is a function key).");
-            return;
+            Some("A hotkey needs Ctrl, Alt or Super (or is a function key).".to_owned())
         };
-        let lower = *keyval.to_lower();
-        let Some(name) =
-            gtk::accelerator_name(lower, mods).filter(|_| gtk::accelerator_valid(lower, mods))
-        else {
-            return;
+        let Some(why) = refused else {
+            self.say(program, String::new())?;
+            return self.set_hotkey(program, Some(name));
         };
-        let taken = self.state.borrow().loaded.as_ref().and_then(|l| {
-            let shortcuts = l.shortcuts.as_deref()?;
-            desktop::taken(shortcuts, &name, &self.places.popup_command, same_keys)
-        });
-        if let Some(what) = taken {
-            self.status.set_text(&format!("{} already {what}.", key_label(Some(&name))));
-        } else {
-            self.status.set_text("");
-            self.set_hotkey(Some(name.to_string()));
+        self.say(program, why)?;
+        if let Some(ui) = program.window(open.id) {
+            self.show_hotkey(ui, open.widgets)?;
+            ui.record_hotkey(open.widgets.hotkey)?;
         }
+        Ok(())
     }
 
-    fn key(&self, key: &gdk::EventKey) -> glib::Propagation {
-        if self.state.borrow().capturing {
-            self.captured(key);
-            return glib::Propagation::Stop;
-        }
-        if key.keyval() == k::Escape {
-            self.close();
-            return glib::Propagation::Stop;
-        }
-        glib::Propagation::Proceed
+    /// Keeps what the fields hold.
+    fn keep(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        let Some((ui, w)) = self.ui(program) else { return Ok(()) };
+        // Always in the field's range, so never negative.
+        let whole = |id| ui.number(id).map(|n| u64::try_from(n).unwrap_or(0));
+        self.fields = Fields {
+            entries: whole(w.entries)?,
+            size_mib: whole(w.size)?,
+            pinned: whole(w.pinned)?,
+            target_mib: whole(w.target)?,
+            entry_mib: whole(w.per_copy)?,
+        };
+        self.login = ui.get(w.login)?.is_on();
+        Ok(())
     }
 
     /// What Save would change, or why it cannot.
-    fn changes(&self) -> Result<Changes, String> {
-        let s = self.state.borrow();
-        let loaded = s.loaded.as_ref().ok_or("The settings have not been read.")?;
-        let asked = Fields {
-            entries: whole(&self.entries),
-            size_mib: whole(&self.size),
-            pinned: whole(&self.pinned),
-            target_mib: whole(&self.target),
-            entry_mib: whole(&self.per_copy),
-        };
-        let config = form::config(&asked, &loaded.config)?;
+    fn changes(&self) -> Result<(Loaded, Changes), String> {
+        let loaded = self.loaded.as_ref().ok_or("The settings have not been read.")?;
+        let config = form::config(&self.fields, &loaded.config)?;
         let mut changes = Changes::default();
         if config != loaded.config || loaded.config_problem.is_some() {
             changes.config = Some(config);
         }
         let bound = loaded.hotkeys(&self.places);
-        if let (Asked::Keys(asked), Some(bound)) = (&s.asked, bound)
+        if let (Asked::Keys(asked), Some(bound)) = (&self.asked, bound)
             && bound != asked.iter().cloned().collect::<Vec<_>>()
         {
             changes.hotkey = Some(asked.clone());
         }
-        if loaded.login.is_some_and(|on| on != self.login.is_active()) {
-            changes.login = Some(self.login.is_active());
+        if loaded.login.is_some_and(|on| on != self.login) {
+            changes.login = Some(self.login);
         }
-        Ok(changes)
+        Ok((loaded.clone(), changes))
     }
 
-    fn save(&self) {
-        if self.state.borrow().saving {
-            return;
+    fn save(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        if self.saving {
+            return Ok(());
         }
-        let changes = match self.changes() {
+        self.keep(program)?;
+        let (loaded, changes) = match self.changes() {
             Ok(c) => c,
-            Err(why) => {
-                self.status.set_text(&why);
-                return;
-            }
+            Err(why) => return self.say(program, why),
         };
         if changes == Changes::default() {
-            self.close();
-            return;
+            return self.close(program);
         }
-        let Some(loaded) = self.state.borrow().loaded.clone() else { return };
-        self.state.borrow_mut().saving = true;
-        self.save.set_sensitive(false);
-        self.status.set_text("Saving…");
+        self.saving = true;
+        if let Some((ui, widgets)) = self.ui(program) {
+            ui.set_enabled(widgets.save, false)?;
+        }
+        self.say(program, "Saving…".to_owned())?;
         self.send(Task::Save(Box::new(loaded), Box::new(changes)));
+        Ok(())
     }
 
-    fn close(&self) {
-        {
-            let mut s = self.state.borrow_mut();
-            s.capturing = false;
+    /// Closes the window. A save under way that fails opens it again with what it held.
+    fn close(&mut self, program: &mut Program<Message>) -> Result<(), UiError> {
+        self.keep(program)?;
+        if let Some(open) = self.open.take() {
+            program.close(open.id);
         }
-        self.window.hide();
+        Ok(())
     }
+}
+
+fn build(ui: &mut Ui<Message>, fields: &Fields) -> Result<Widgets, UiError> {
+    let root = ui.root();
+    let refused = ui.add(root, Panel::notice())?;
+    let why_refused = ui.add(refused, Label::new("").wrap(TEXT_WIDTH))?;
+
+    let grid = section(ui, "History")?;
+    let entries = number(ui, grid, ("Entries kept", 'e'), RANGES.entries, fields.entries)?;
+    ui.add(grid, Label::new("unpinned"))?;
+    let size = number(ui, grid, ("Size kept", 'z'), RANGES.size_mib, fields.size_mib)?;
+    ui.add(grid, Label::new("MiB, unpinned"))?;
+    let pinned = number(ui, grid, ("Pinned entries", 'p'), RANGES.pinned, fields.pinned)?;
+    ui.add(grid, Label::new("at most"))?;
+
+    let grid = section(ui, "Copying")?;
+    let largest = ("Largest item kept", 'i');
+    let target = number(ui, grid, largest, RANGES.target_mib, fields.target_mib)?;
+    ui.add(grid, Label::new("MiB"))?;
+    let most = ("Most kept from one copy", 'm');
+    let per_copy = number(ui, grid, most, RANGES.entry_mib, fields.entry_mib)?;
+    ui.add(grid, Label::new("MiB"))?;
+    ui.add(root, Label::new(LIMITS_NOTE).dim().wrap(TEXT_WIDTH))?;
+
+    let panel = ui.add(root, Panel::titled("Desktop"))?;
+    let column = ui.add(panel, Column::new())?;
+    let row = ui.add(column, Row::new())?;
+    let label = ui.add(row, Label::new("History hotkey").letter('k'))?;
+    let keys = Button::hotkey(None, |keys| Message::Settings(Event::Pressed(keys)));
+    let hotkey = ui.add_expanding(row, keys)?;
+    ui.set_label_for(label, hotkey)?;
+    let change = Button::new("Change…", Message::Settings(Event::Change)).letter('g');
+    let change = ui.add(row, change)?;
+    let unbind = Button::new("Remove", Message::Settings(Event::Unbind)).letter('r');
+    let unbind = ui.add(row, unbind)?;
+    let login = ui.add(column, Toggle::check("Start at login").letter('l'))?;
+
+    let status = ui.add(root, Label::new("").wrap(TEXT_WIDTH))?;
+    let buttons = ui.add(root, Row::new())?;
+    ui.add_expanding(buttons, Label::new(""))?;
+    let cancel = Button::new("Cancel", Message::Settings(Event::Close)).letter('c');
+    ui.add(buttons, cancel)?;
+    let save = Button::new("Save", Message::Settings(Event::Save)).letter('s');
+    let save = ui.add(buttons, save)?;
+    ui.set_default(save)?;
+    ui.on_key(|key, _| (key == Key::Escape).then_some(Message::Settings(Event::Close)));
+    ui.focus(entries)?;
+    Ok(Widgets {
+        refused,
+        why_refused,
+        entries,
+        size,
+        pinned,
+        target,
+        per_copy,
+        hotkey,
+        change,
+        unbind,
+        login,
+        status,
+        save,
+    })
+}
+
+/// A titled part of the window, for rows of a label, a field and its unit.
+fn section(ui: &mut Ui<Message>, title: &str) -> Result<Id<Grid>, UiError> {
+    let root = ui.root();
+    let panel = ui.add(root, Panel::titled(title))?;
+    ui.add(panel, Grid::new(3))
+}
+
+/// A labelled field for a whole number in `range`.
+fn number(
+    ui: &mut Ui<Message>,
+    grid: Id<Grid>,
+    (label, letter): (&str, char),
+    range: (u64, u64),
+    now: u64,
+) -> Result<Number, UiError> {
+    let signed = |n| i64::try_from(n).unwrap_or(i64::MAX);
+    let label = ui.add(grid, Label::new(label).letter(letter))?;
+    let field = ui.add(grid, Entry::new().number(&(signed(range.0)..=signed(range.1))))?;
+    ui.set_number(field, signed(now))?;
+    ui.set_label_for(label, field)?;
+    Ok(field)
 }

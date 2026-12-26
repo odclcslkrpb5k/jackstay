@@ -140,6 +140,12 @@ plant_codec_pin_short() {
   sed -i -E 's/^(paranoid-.*rev = "[0-9a-f]{7})[0-9a-f]{33}"/\1"/' Cargo.toml
   sed -i -E 's/(\?rev=[0-9a-f]{7})[0-9a-f]{33}#/\1#/' Cargo.lock crates/thumbnail/fuzz/Cargo.lock
 }
+# One lockfile's codecs at another commit than the rest's, as when the toolkit moves its pin alone.
+plant_codec_second_commit() {
+  local other=0123456789abcdef0123456789abcdef01234567
+  sed -i -E "s/(paranoid-codecs\?rev=)[0-9a-f]{40}#[0-9a-f]{40}/\1$other#$other/" \
+    crates/thumbnail/fuzz/Cargo.lock
+}
 
 # A file of a kind the repository does not hold, which `git add -A` would sweep in; one too large.
 plant_stray_file() {
@@ -184,7 +190,7 @@ plants=(
   "unchecked_arithmetic_in_parser|clippy|arithmetic operation that can potentially result in unexpected side-effects"
   "dbg_in_test|clippy|the .dbg!. macro is intended as a debugging tool"
   "crate_without_workspace_lints|workspace lints reach every crate|crates/planted/Cargo.toml: missing"
-  "lockfile_drift|codecs pinned, without threads|cannot update the lock file .* because --locked was passed"
+  "lockfile_drift|family pinned, codecs without threads|cannot update the lock file .* because --locked was passed"
   "hidden_character|hidden characters|crates/proto/src/lib.rs:[0-9]+: hidden character"
   "hidden_character_after_latin1|hidden characters|crates/proto/src/lib.rs:[0-9]+: hidden character"
   "unformatted|format|^Diff in .*/crates/proto/src/lib.rs"
@@ -204,8 +210,9 @@ plants=(
   "ledger_unsafe_understated|dependency ledger|ring 0\.17\.14 says \"0\", measured \"[1-9][0-9]*\""
   "ledger_review_missing|dependency ledger|seccompiler 0\.5\.0 has unsafe, build-time or native code and no review"
   "ledger_stale_row|dependency ledger|left-pad 1\.0\.0 is not in the other graph"
-  "codec_threads|codecs pinned, without threads|paranoid-jpeg is built with threads"
-  "codec_pin_short|codecs pinned, without threads|not pinned to a full commit"
+  "codec_threads|family pinned, codecs without threads|paranoid-jpeg is built with threads"
+  "codec_second_commit|family pinned, codecs without threads|paranoid-codecs is pinned to different commits"
+  "codec_pin_short|family pinned, codecs without threads|not pinned to a full commit"
   "stray_file|allowed paths|docs/session-plan.md: not admitted"
   "large_file|allowed paths|docs/ui.md: 1048577 bytes, over the limit"
   "secret_in_binary|secrets|seed-planted:1: AWS access key"

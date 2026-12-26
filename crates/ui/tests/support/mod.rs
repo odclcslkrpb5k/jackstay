@@ -96,6 +96,8 @@ pub fn entry(id: u64, preview: &str, current: bool) -> Summary {
 #[derive(Clone)]
 pub struct Daemon {
     asked: Arc<Mutex<Vec<Request>>>,
+    /// The history it lists; while locked, a listing waits.
+    pub entries: Arc<Mutex<Vec<Summary>>>,
     /// What each thumbnail request is answered, in turn (`None`: an error); the last one again
     /// once the rest are used, and `Absent` for an entry not here.
     thumbnails: Arc<Mutex<HashMap<u64, Vec<Option<Thumb>>>>>,
@@ -123,17 +125,18 @@ impl Daemon {
         let thumbnails = Arc::new(Mutex::new(HashMap::new()));
         let entries = Arc::new(Mutex::new(entries));
         let (log, thumbs) = (Arc::clone(&asked), Arc::clone(&thumbnails));
+        let listed = Arc::clone(&entries);
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let (log, entries, thumbs) =
-                    (Arc::clone(&log), Arc::clone(&entries), Arc::clone(&thumbs));
+                    (Arc::clone(&log), Arc::clone(&listed), Arc::clone(&thumbs));
                 let (select, delete) = (select.clone(), delete.clone());
                 std::thread::spawn(move || {
                     serve(stream, &log, &entries, &thumbs, &select, &delete);
                 });
             }
         });
-        Daemon { asked, thumbnails }
+        Daemon { asked, entries, thumbnails }
     }
 
     /// Answers entry `id`'s thumbnail requests with `answers`, in turn.
@@ -266,11 +269,7 @@ pub fn ui_command(x: &Xvfb, runtime: &Path) -> Command {
     let mut c = x.command(env!("CARGO_BIN_EXE_jackstay-ui"));
     c.arg("--runtime-dir")
         .arg(runtime)
-        .env("GDK_BACKEND", "x11")
-        .env("NO_AT_BRIDGE", "1")
-        .env("GTK_A11Y", "none")
         .env("LANG", "C.UTF-8")
-        .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     c
@@ -299,12 +298,21 @@ impl Ui {
     }
 
     pub fn visible(&self) -> bool {
-        let out = ok(self
-            .x
-            .command("xdotool")
-            .args(["search", "--onlyvisible", "--name", "Jackstay history"])
-            .output());
-        out.status.success()
+        self.shows("Jackstay history")
+    }
+
+    /// Whether a window titled `title` is on the screen.
+    pub fn shows(&self, title: &str) -> bool {
+        let name = format!("^{title}$");
+        let search = ["search", "--onlyvisible", "--name", &name];
+        ok(self.x.command("xdotool").args(search).output()).status.success()
+    }
+
+    /// Gives the window titled `title` the keyboard, as a window manager does when one opens:
+    /// there is none here.
+    pub fn focus(&self, title: &str) {
+        let name = format!("^{title}$");
+        self.x.xdotool(&["search", "--onlyvisible", "--name", &name, "windowfocus", "--sync"]);
     }
 
     pub fn keys(&self, keys: &[&str]) {

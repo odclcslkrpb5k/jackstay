@@ -1,7 +1,7 @@
 //! Thumbnails of clipboard images (docs/ui.md, "Thumbnails"). The bytes come from any application
 //! on the desktop, so they are decoded only here, by paranoid-codecs, and only in a helper process
 //! that has [`confine`]d itself first: a decoder that crashes, loops or allocates without bound
-//! costs that process, never the daemon. gdk-pixbuf never sees them; the UI gets the pixels.
+//! costs that process, never the daemon. The UI never sees them: it gets the pixels.
 //!
 //! The helper is `jackstayd --thumbnail`: the image on its standard input, the encoded
 //! [`Thumbnail`] on its standard output ([`helper`]).

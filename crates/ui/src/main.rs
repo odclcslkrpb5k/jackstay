@@ -1,36 +1,25 @@
 //! `jackstay-ui`: the history popup, shown when `jackstay popup` asks, the tray icon, and the
 //! settings window (docs/ui.md).
 
-use std::cell::RefCell;
 use std::ffi::OsString;
-use std::io::Write as _;
-use std::path::PathBuf;
-use std::rc::Rc;
+use std::path::{Path, PathBuf};
 
-use gtk::glib;
+use jackstay_ui::app::{Jackstay, Message};
 use jackstay_ui::desktop::Places;
 use jackstay_ui::listen::{self, ListenError};
-use jackstay_ui::popup::Popup;
-use jackstay_ui::settings::{self, Settings};
-use jackstay_ui::tray::{self, Action};
-use jackstay_ui::viewer;
-use jackstay_ui::worker::{self, Done, Job};
-use jackstayd::ui_socket::Ask;
+use jackstay_ui::worker::{self, Done};
+use jackstay_ui::{log, settings, tray};
+use paranoid_ui::{Options, Program, RunError, UiError};
 
-/// Exit statuses, as the daemon's: 2 bad setup, 3 another UI running, 5 no display.
+/// Exit statuses, as the daemon's: 1 failed, 2 bad setup, 3 another UI running, 5 no display.
+const FAILED: i32 = 1;
 const BAD_SETUP: i32 = 2;
 const RUNNING: i32 = 3;
 const NO_DISPLAY: i32 = 5;
 
-thread_local! {
-    /// The popup, for work handed to the GTK thread from the others.
-    static POPUP: RefCell<Option<Rc<Popup>>> = const { RefCell::new(None) };
-    /// The settings window, likewise.
-    static SETTINGS: RefCell<Option<Rc<Settings>>> = const { RefCell::new(None) };
-}
-
-fn log(line: &str) {
-    let _ = writeln!(std::io::stderr(), "{line}");
+fn exit(status: i32, why: &str) -> ! {
+    log(why);
+    std::process::exit(status)
 }
 
 /// The runtime directory: `--runtime-dir DIR`, else `$XDG_RUNTIME_DIR/jackstay`.
@@ -46,28 +35,6 @@ fn runtime(args: &[OsString]) -> Result<PathBuf, String> {
     }
 }
 
-/// Runs `f` with the popup, on the GTK thread.
-fn on_popup(f: impl FnOnce(&Popup) + Send + 'static) {
-    glib::MainContext::default().invoke(move || {
-        POPUP.with(|p| {
-            if let Some(popup) = p.borrow().as_ref() {
-                f(popup);
-            }
-        });
-    });
-}
-
-/// Runs `f` with the settings window, on the GTK thread.
-fn on_settings(f: impl FnOnce(&Settings) + Send + 'static) {
-    glib::MainContext::default().invoke(move || {
-        SETTINGS.with(|s| {
-            if let Some(settings) = s.borrow().as_ref() {
-                f(settings);
-            }
-        });
-    });
-}
-
 /// Where the settings live: from the environment, with `jackstay` beside this program, as
 /// `tools/install` puts it.
 fn places() -> Result<Places, String> {
@@ -77,21 +44,33 @@ fn places() -> Result<Places, String> {
         .ok_or_else(|| "neither XDG_CONFIG_HOME nor HOME is set".to_owned())
 }
 
-/// Starts the image viewer, on a thread of its own that lasts as long as the viewer does; the
-/// popup says why if it did not start.
-fn view(places: &Places) {
-    let config = places.config.clone();
-    let started = std::thread::Builder::new().name("viewer".to_owned()).spawn(move || {
-        // Read each time, so a change needs no restart.
-        let (config, _) = jackstayd::config::read(&config);
-        if let Err(why) = viewer::run(&config.image_viewer) {
-            on_popup(move |p| p.viewer_failed(&why));
-        }
-    });
-    if let Err(e) = started {
-        let why = e.to_string();
-        on_popup(move |p| p.viewer_failed(&why));
+/// Everything beside the windows, once there is a display: the UI's socket, and the threads that
+/// ask the daemon and read the settings. All of them send the program messages.
+fn start(program: &mut Program<Message>, runtime: &Path) -> Result<Jackstay, UiError> {
+    let listener = match listen::bind(runtime) {
+        Ok(l) => l,
+        Err(ListenError::Running) => exit(RUNNING, "another jackstay-ui is running"),
+        Err(ListenError::Io(e)) => exit(BAD_SETUP, &format!("ui socket: {e}")),
+    };
+    let places = places().unwrap_or_else(|why| exit(BAD_SETUP, &why));
+    // Each send fails only once the program has ended, and its threads with it.
+    let worker = || {
+        let proxy = program.proxy();
+        let deliver = move |done: Done| drop(proxy.send(Message::Done(done)));
+        worker::spawn(runtime.join("control"), deliver)
+            .unwrap_or_else(|e| exit(BAD_SETUP, &format!("worker: {e}")))
+    };
+    let (jobs, thumbnail_jobs) = (worker(), worker());
+    let proxy = program.proxy();
+    let deliver = move |finished| drop(proxy.send(Message::Finished(finished)));
+    let tasks = settings::spawn(places.clone(), deliver)
+        .unwrap_or_else(|e| exit(BAD_SETUP, &format!("settings thread: {e}")));
+    let app = Jackstay::new(program, places, jobs, thumbnail_jobs, tasks)?;
+    let proxy = program.proxy();
+    if let Err(e) = listener.serve(move |ask| drop(proxy.send(Message::Ask(ask)))) {
+        exit(BAD_SETUP, &format!("ui socket: {e}"));
     }
+    Ok(app)
 }
 
 fn main() {
@@ -100,84 +79,14 @@ fn main() {
         println!("jackstay-ui {}", jackstayd::BUILD);
         return;
     }
-    let runtime = match runtime(&args) {
-        Ok(r) => r,
-        Err(why) => {
-            log(&why);
-            std::process::exit(BAD_SETUP);
-        }
-    };
-    if gtk::init().is_err() {
-        log("no display");
-        std::process::exit(NO_DISPLAY);
+    let runtime = runtime(&args).unwrap_or_else(|why| exit(BAD_SETUP, &why));
+    let mut options = Options::new("jackstay-ui");
+    options.icon = tray::icon(48);
+    match paranoid_ui::run(options, |program| start(program, &runtime)) {
+        Ok(()) => {}
+        // None at the start, or lost since.
+        Err(RunError::Window(why)) => exit(NO_DISPLAY, &format!("no display: {why}")),
+        Err(why @ RunError::Fonts(_)) => exit(BAD_SETUP, &why.to_string()),
+        Err(why) => exit(FAILED, &why.to_string()),
     }
-    let listener = match listen::bind(&runtime) {
-        Ok(l) => l,
-        Err(ListenError::Running) => {
-            log("another jackstay-ui is running");
-            std::process::exit(RUNNING);
-        }
-        Err(ListenError::Io(e)) => {
-            log(&format!("ui socket: {e}"));
-            std::process::exit(BAD_SETUP);
-        }
-    };
-    let places = match places() {
-        Ok(p) => p,
-        Err(why) => {
-            log(&why);
-            std::process::exit(BAD_SETUP);
-        }
-    };
-    let viewer_places = places.clone();
-    let jobs = match worker::spawn(runtime.join("control"), move |done| {
-        // Only now is the entry on the clipboard, where the viewer looks for it.
-        if matches!(done, Done::Did(Job::View(_))) {
-            view(&viewer_places);
-        }
-        on_popup(move |p| p.done(done));
-    }) {
-        Ok(j) => j,
-        Err(e) => {
-            log(&format!("worker: {e}"));
-            std::process::exit(BAD_SETUP);
-        }
-    };
-    let thumbnail_jobs =
-        match worker::spawn(runtime.join("control"), |done| on_popup(move |p| p.done(done))) {
-            Ok(j) => j,
-            Err(e) => {
-                log(&format!("worker: {e}"));
-                std::process::exit(BAD_SETUP);
-            }
-        };
-    let tasks = match settings::spawn(places.clone(), |f| on_settings(move |s| s.finished(f))) {
-        Ok(t) => t,
-        Err(e) => {
-            log(&format!("settings thread: {e}"));
-            std::process::exit(BAD_SETUP);
-        }
-    };
-    let popup = Popup::new(jobs, thumbnail_jobs);
-    let settings = Settings::new(places, tasks);
-    let (tray_popup, tray_settings) = (Rc::clone(&popup), Rc::clone(&settings));
-    POPUP.with(|p| *p.borrow_mut() = Some(popup));
-    SETTINGS.with(|s| *s.borrow_mut() = Some(settings));
-    // Without a session bus there is no tray; the popup still works from its hotkey.
-    if let Err(e) = tray::start(move |action| match action {
-        Action::ShowHistory => tray_popup.request(),
-        Action::ClearClipboard => tray_popup.clear(),
-        Action::ClearHistory => tray_popup.confirm_clear_history(),
-        Action::Settings => tray_settings.request(),
-    }) {
-        log(&format!("no tray icon: {e}"));
-    }
-    if let Err(e) = listener.serve(|ask| match ask {
-        Ask::Popup => on_popup(Popup::request),
-        Ask::Settings => on_settings(Settings::request),
-    }) {
-        log(&format!("ui socket: {e}"));
-        std::process::exit(BAD_SETUP);
-    }
-    gtk::main();
 }

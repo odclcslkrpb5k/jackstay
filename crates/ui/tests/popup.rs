@@ -2,14 +2,19 @@
 //! would, against a stand-in daemon that records what it is asked (docs/ui.md, "The popup").
 mod support;
 
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use jackstay_proto::control::{Kinds, Request, Response, Summary, Thumb, Thumbnail};
 use jackstayd::ui_socket;
 use support::*;
+use x11rb::CURRENT_TIME;
+use x11rb::connection::Connection as _;
+use x11rb::protocol::xproto::{
+    ConnectionExt as _, CreateWindowAux, GrabMode, GrabStatus, ImageFormat, InputFocus, WindowClass,
+};
+use x11rb::rust_connection::RustConnection;
 
 #[test]
 fn enter_pastes_the_selected_entry_and_escape_only_closes() {
@@ -53,12 +58,21 @@ fn delete_and_pin_keep_the_popup_open_and_list_again() {
     ui.keys(&["Down", "ctrl+d"]);
     eventually("listed again", || daemon.lists() > listed);
     assert!(ui.visible());
-    // The deleted entry is gone: the second row is now the third entry.
-    ui.keys(&["Down", "ctrl+p", "Escape"]);
+    std::thread::sleep(Duration::from_millis(200));
+    // The next entry is selected in the deleted one's place, and stays so once pinned.
+    let listed = daemon.lists();
+    ui.keys(&["ctrl+p"]);
+    eventually("listed again", || daemon.lists() > listed);
+    std::thread::sleep(Duration::from_millis(200));
+    ui.keys(&["Return"]);
     ui.closed();
     assert_eq!(
         daemon.changes(),
-        [Request::Delete { id: 13 }, Request::Pin { id: 12, pinned: true }]
+        [
+            Request::Delete { id: 13 },
+            Request::Pin { id: 12, pinned: true },
+            Request::Select { id: 12 },
+        ]
     );
 }
 
@@ -151,7 +165,11 @@ fn plain_letters_only_search() {
 /// again to say so, rather than leave the clipboard silently unchanged.
 #[test]
 fn a_refused_paste_reopens_the_popup() {
-    let ui = start("refused");
+    let errors = std::env::temp_dir().join(format!("jackstay-ui-refused-{}", std::process::id()));
+    let journal = ok(std::fs::File::create(&errors));
+    let ui = start_with("refused", |c| {
+        c.stderr(journal);
+    });
     let daemon = Daemon::answering(
         &ui.runtime,
         history(),
@@ -163,6 +181,149 @@ fn a_refused_paste_reopens_the_popup() {
     eventually("the popup to open again", || ui.visible());
     ui.keys(&["Escape"]);
     ui.closed();
+    // In the journal too, for a popup that closed before it was read.
+    let said = ok(std::fs::read_to_string(&errors));
+    let _ = std::fs::remove_file(&errors);
+    assert_eq!(said.trim_end(), jackstay_proto::control::Error::ClaimFailed.explain());
+}
+
+/// The history as it is now, not as last listed: it may have been cleared since.
+#[test]
+fn reopened_after_a_failure_it_lists_the_history_again() {
+    let ui = start("stale");
+    let no = Response::Error(jackstay_proto::control::Error::ClaimFailed);
+    let daemon = Daemon::answering(&ui.runtime, history(), no);
+    ui.popup();
+    ok(daemon.entries.lock()).remove(0);
+    ui.keys(&["Return"]);
+    eventually("listed again", || daemon.lists() == 2);
+    eventually("the popup to open again", || ui.visible());
+    ui.keys(&["Return"]);
+    eventually("chosen again", || daemon.changes().len() == 2);
+    assert_eq!(daemon.changes(), [Request::Select { id: 14 }, Request::Select { id: 13 }]);
+}
+
+/// Enter on a button presses it, but once the selection moves, Enter pastes: never a button
+/// pressed in place of the entry highlighted.
+#[test]
+fn moving_the_selection_takes_the_keyboard_from_a_button() {
+    let ui = start("button");
+    let daemon = Daemon::start(&ui.runtime, history());
+    ui.popup();
+    // Past the list, to Clear clipboard.
+    ui.keys(&["Tab", "Tab", "Return"]);
+    ui.closed();
+    ui.popup();
+    ui.keys(&["Tab", "Tab", "Down", "Return"]);
+    ui.closed();
+    assert_eq!(daemon.changes(), [Request::Clear, Request::Select { id: 13 }]);
+}
+
+/// Asked for again before it has opened, it is listed only once.
+#[test]
+fn asked_twice_it_lists_once() {
+    let ui = start("twice");
+    let daemon = Daemon::start(&ui.runtime, history());
+    let listing = ok(daemon.entries.lock());
+    for _ in 0..2 {
+        ok(ui_socket::request(&ui.runtime, ui_socket::Ask::Popup, Duration::from_secs(5)));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    drop(listing);
+    eventually("the popup", || ui.visible());
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(daemon.lists(), 1);
+}
+
+/// Where something else keeps the keyboard, the popup could not be typed in or dismissed: it
+/// closes, and opens as ever once the keyboard is free.
+#[test]
+fn it_closes_if_it_never_gets_the_keyboard() {
+    let ui = start("nograb");
+    let daemon = Daemon::start(&ui.runtime, history());
+    let holder = hold_keyboard(&ui.x);
+    ui.popup();
+    ui.closed();
+    drop(holder);
+    ui.popup();
+    ui.keys(&["Return"]);
+    ui.closed();
+    assert_eq!(daemon.changes(), [Request::Select { id: 14 }]);
+}
+
+/// With a failure to tell of, that alone stays to be read, with a button to close it: no history
+/// is left in sight, and no click or key changes the clipboard.
+#[test]
+fn without_the_keyboard_only_the_reason_a_paste_failed_stays() {
+    let ui = start("nograb-refused");
+    let no = Response::Error(jackstay_proto::control::Error::ClaimFailed);
+    let daemon = Daemon::answering(&ui.runtime, vec![image_entry(1)], no);
+    daemon.thumbnail(1, vec![Some(solid(40, 20, RED, 10))]);
+    ui.x.xdotool(&["mousemove", "400", "300"]);
+    ui.popup();
+    eventually("the thumbnail", || on_screen(&ui.x, RED) == 40 * 20);
+    let listing = ok(daemon.entries.lock());
+    ui.keys(&["Return"]);
+    ui.closed();
+    let holder = hold_keyboard(&ui.x);
+    drop(listing);
+    eventually("the reason alone", || ui.visible() && place(&ui.x).3 < 200);
+    eventually("the history gone", || on_screen(&ui.x, RED) == 0);
+    // Without a window manager keys go to the window under the pointer, once nobody holds them.
+    drop(holder);
+    ui.keys(&["ctrl+p", "ctrl+d", "Return"]);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(ui.visible(), "the reason stays");
+    // Down the popup, wherever Close is: nothing on the way does anything.
+    let (x, y, width, height) = place(&ui.x);
+    for y in (y..y + height).step_by(6) {
+        if ui.visible() {
+            ui.x.xdotool(&[
+                "mousemove",
+                &(x + width / 2).to_string(),
+                &y.to_string(),
+                "click",
+                "1",
+            ]);
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+    ui.closed();
+    assert_eq!(daemon.changes(), [Request::Select { id: 1 }], "only the paste that failed");
+}
+
+/// Asked for again, it opens anew, with the keyboard.
+#[test]
+fn asked_for_again_after_it_lacked_the_keyboard_it_has_it() {
+    let ui = start("nograb-again");
+    let no = Response::Error(jackstay_proto::control::Error::ClaimFailed);
+    let daemon = Daemon::answering(&ui.runtime, history(), no);
+    let _focus = take_focus(&ui.x);
+    ui.popup();
+    let listing = ok(daemon.entries.lock());
+    ui.keys(&["Return"]);
+    ui.closed();
+    let holder = hold_keyboard(&ui.x);
+    drop(listing);
+    eventually("the popup to open again", || ui.visible());
+    // Past the second it tries for.
+    std::thread::sleep(Duration::from_millis(1500));
+    drop(holder);
+    assert!(ui.visible());
+    ui.popup();
+    eventually("listed again", || daemon.lists() == 3);
+    std::thread::sleep(Duration::from_millis(300));
+    ui.keys(&["Escape"]);
+    ui.closed();
+}
+
+/// The unit starts it again on this status (docs/ui.md), unlike on a bad setup's.
+#[test]
+fn without_a_display_it_says_so_in_its_exit_status() {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_jackstay-ui"));
+    command.env_remove("DISPLAY").arg("--runtime-dir").arg(runtime("nodisplay"));
+    let output = ok(command.output());
+    assert_eq!(output.status.code(), Some(5), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 /// Opened at the pointer, but never past its monitor's edge.
@@ -173,29 +334,9 @@ fn it_opens_at_the_pointer_within_the_screen() {
     for (x, y) in [(100, 120), (1020, 765)] {
         ui.x.xdotool(&["mousemove", &x.to_string(), &y.to_string()]);
         ui.popup();
-        let out = ok(ui
-            .x
-            .command("xdotool")
-            .args([
-                "search",
-                "--onlyvisible",
-                "--name",
-                "Jackstay history",
-                "getwindowgeometry",
-                "--shell",
-            ])
-            .output());
-        let shell = String::from_utf8_lossy(&out.stdout).into_owned();
-        let field = |name: &str| -> i32 {
-            shell
-                .lines()
-                .find_map(|l| l.strip_prefix(&format!("{name}=")))
-                .and_then(|v| v.parse().ok())
-                .unwrap_or_else(|| panic!("no {name} in {shell}"))
-        };
-        let (left, top, width, height) = (field("X"), field("Y"), field("WIDTH"), field("HEIGHT"));
-        assert!(left >= 0 && top >= 0, "{shell}");
-        assert!(left + width <= 1024 && top + height <= 768, "{shell}");
+        let (left, top, width, height) = place(&ui.x);
+        assert!(left >= 0 && top >= 0, "{left} {top}");
+        assert!(left + width <= 1024 && top + height <= 768, "{left} {top} {width} {height}");
         if x == 100 {
             assert_eq!((left, top), (100, 120), "at the pointer");
         }
@@ -204,46 +345,51 @@ fn it_opens_at_the_pointer_within_the_screen() {
     }
 }
 
-/// Built once per run from tests/helpers.
-fn grabber() -> PathBuf {
-    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    BUILT
-        .get_or_init(|| {
-            let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("grabber");
-            let flags =
-                ok(Command::new("pkg-config").args(["--cflags", "--libs", "gtk+-3.0"]).output());
-            let flags = String::from_utf8_lossy(&flags.stdout).into_owned();
-            // Built under a name of its own and renamed into place, so another test process
-            // never runs it half-written.
-            let building = out.with_extension(format!("{}.tmp", std::process::id()));
-            let built = ok(Command::new("cc")
-                .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-o"])
-                .arg(&building)
-                .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/helpers/grabber.c"))
-                .args(flags.split_whitespace())
-                .status());
-            assert!(built.success(), "grabber did not build");
-            ok(std::fs::rename(&building, &out));
-            out
-        })
-        .clone()
+/// Holds the keyboard for `time`, as a hotkey daemon's grab is still held for a moment after the
+/// hotkey fires.
+fn grab_keyboard(x: &Xvfb, time: Duration) -> std::thread::JoinHandle<()> {
+    let holder = hold_keyboard(x);
+    std::thread::spawn(move || {
+        std::thread::sleep(time);
+        drop(holder);
+    })
 }
 
-/// Runs the grabber helper (`mode`, `ms`) and waits for it to report it has done so.
-fn hold(x: &Xvfb, mode: &str, ms: u32) -> Child {
-    let mut child = ok(x
-        .command(grabber().to_str().unwrap_or_default())
-        .args([mode, &ms.to_string()])
-        .env("GDK_BACKEND", "x11")
-        .env("NO_AT_BRIDGE", "1")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn());
-    let mut line = String::new();
-    let _ = BufReader::new(child.stdout.take().unwrap_or_else(|| panic!("no stdout")))
-        .read_line(&mut line);
-    assert!(line == "grabbed\n" || line == "focused\n", "{mode}: {line:?}");
-    child
+/// Holds the keyboard until the connection is dropped.
+fn hold_keyboard(x: &Xvfb) -> RustConnection {
+    let (conn, screen) = ok(RustConnection::connect(Some(&x.display)));
+    let root = conn.setup().roots[screen].root;
+    let grab = ok(conn.grab_keyboard(false, root, CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC));
+    assert_eq!(ok(grab.reply()).status, GrabStatus::SUCCESS);
+    conn
+}
+
+/// Where the popup is: its left, top, width and height.
+fn place(x: &Xvfb) -> (i32, i32, i32, i32) {
+    let search = ["search", "--onlyvisible", "--name", "Jackstay history"];
+    let mut command = x.command("xdotool");
+    let out = ok(command.args(search).args(["getwindowgeometry", "--shell"]).output());
+    let shell = String::from_utf8_lossy(&out.stdout).into_owned();
+    let field = |name: &str| -> i32 {
+        let value = shell.lines().find_map(|l| l.strip_prefix(&format!("{name}=")));
+        value.and_then(|v| v.parse().ok()).unwrap_or_else(|| panic!("no {name} in {shell}"))
+    };
+    (field("X"), field("Y"), field("WIDTH"), field("HEIGHT"))
+}
+
+/// A window with the input focus, as the application a window manager keeps focused would have
+/// it, until the connection is dropped.
+fn take_focus(x: &Xvfb) -> RustConnection {
+    let (conn, screen) = ok(RustConnection::connect(Some(&x.display)));
+    let root = conn.setup().roots[screen].root;
+    let window = ok(conn.generate_id());
+    let unmanaged = CreateWindowAux::new().override_redirect(1);
+    let class = WindowClass::INPUT_OUTPUT;
+    ok(ok(conn.create_window(0, window, root, 0, 0, 1, 1, 0, class, 0, &unmanaged)).check());
+    ok(ok(conn.map_window(window)).check());
+    ok(ok(conn.set_input_focus(InputFocus::PARENT, window, CURRENT_TIME)).check());
+    assert_eq!(ok(ok(conn.get_input_focus()).reply()).focus, window);
+    conn
 }
 
 /// A hotkey's own grab can still be held as the popup opens: it takes the keyboard once that
@@ -253,17 +399,16 @@ fn hold(x: &Xvfb, mode: &str, ms: u32) -> Child {
 fn it_takes_the_keyboard_once_a_hotkeys_grab_lets_go() {
     let ui = start("grab");
     let daemon = Daemon::start(&ui.runtime, history());
-    let mut holder = hold(&ui.x, "grab", 400);
+    let holder = grab_keyboard(&ui.x, Duration::from_millis(400));
     ui.x.xdotool(&["mousemove", "500", "400"]);
     ui.popup();
-    let mut focused = hold(&ui.x, "focus", 5_000);
-    let _ = holder.wait();
+    let focused = take_focus(&ui.x);
+    ok(holder.join().map_err(|_| "the grab's thread panicked"));
     std::thread::sleep(Duration::from_millis(150));
     ui.x.xdotool(&["mousemove", "2", "2"]);
     ui.keys(&["Down", "Return"]);
     ui.closed();
-    let _ = focused.kill();
-    let _ = focused.wait();
+    drop(focused);
     assert_eq!(daemon.changes(), [Request::Select { id: 13 }]);
 }
 
@@ -289,8 +434,6 @@ fn the_runtime_directory_defaults_to_xdgs_and_bad_arguments_are_refused() {
     let mut child = ok(x
         .command(env!("CARGO_BIN_EXE_jackstay-ui"))
         .env("XDG_RUNTIME_DIR", &xdg)
-        .env("GDK_BACKEND", "x11")
-        .env("NO_AT_BRIDGE", "1")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn());
@@ -347,9 +490,7 @@ fn image_entry(id: u64) -> Summary {
 
 /// The screen's pixels, row by row: blue, green, red.
 fn pixels(x: &Xvfb) -> Vec<[u8; 3]> {
-    use x11rb::connection::Connection as _;
-    use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat};
-    let (conn, screen) = ok(x11rb::rust_connection::RustConnection::connect(Some(&x.display)));
+    let (conn, screen) = ok(RustConnection::connect(Some(&x.display)));
     let root = conn.setup().roots[screen].root;
     let image = ok(ok(conn.get_image(ImageFormat::Z_PIXMAP, root, 0, 0, 1024, 768, !0)).reply());
     // Depth 24 at 32 bits a pixel, least significant byte first: blue, green, red, unused.
@@ -493,10 +634,17 @@ fn shift_click_on_an_image_puts_it_on_the_clipboard_and_opens_it() {
     // Its own exit is its own affair: the popup stays closed.
     std::thread::sleep(Duration::from_millis(300));
     assert!(!ui.visible());
-    // That Shift is not remembered: Space on the row, reached with Tab, only chooses.
+    // That of a click let go elsewhere, which chooses nothing, is not remembered for the next.
     ok(std::fs::remove_file(root.join("ran")));
     ui.popup();
-    ui.keys(&["Down", "Tab", "space"]);
+    eventually("the thumbnail", || on_screen(&ui.x, RED) == 40 * 20);
+    let (x, y) = first_on_screen(&ui.x, RED);
+    let (x, y, below) = (x.to_string(), (y + 5).to_string(), (y + 200).to_string());
+    ui.x.xdotool(&["mousemove", &x, &y, "keydown", "shift", "mousedown", "1", "keyup", "shift"]);
+    ui.x.xdotool(&["mousemove", &x, &below, "mouseup", "1"]);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(ui.visible());
+    ui.x.xdotool(&["mousemove", &x, &y, "click", "1"]);
     ui.closed();
     eventually("chosen", || daemon.changes().len() == 2);
     std::thread::sleep(Duration::from_millis(300));
@@ -599,4 +747,27 @@ fn a_viewer_that_fails_later_does_not_reopen_the_popup() {
     eventually("the viewer", || ran(&root).is_some());
     std::thread::sleep(Duration::from_millis(400));
     assert!(!ui.visible());
+}
+
+/// The next key acts on the selected entry, so it is in sight, whole, wherever the list made
+/// again puts it: here an image, higher than the row that was at the bottom.
+#[test]
+fn the_entry_selected_after_a_delete_is_in_sight() {
+    let ui = start("sight");
+    let text = |id: u64| entry(id, &format!("entry {id}"), id == 60);
+    let mut entries: Vec<Summary> = (31..=60).rev().map(text).collect();
+    entries.push(image_entry(30));
+    entries.extend((1..30).rev().map(text));
+    let daemon = Daemon::start(&ui.runtime, entries);
+    daemon.thumbnail(30, vec![Some(solid(40, 20, RED, 10))]);
+    ui.popup();
+    // To the last text before the image, from above, so that it is at the bottom.
+    ui.keys(&["Page_Down"; 2]);
+    ui.keys(&["Down"; 9]);
+    assert_eq!(on_screen(&ui.x, RED), 0, "below the last row in sight");
+    ui.keys(&["ctrl+d"]);
+    eventually("the image in sight", || on_screen(&ui.x, RED) == 40 * 20);
+    ui.keys(&["Return"]);
+    ui.closed();
+    assert_eq!(daemon.changes(), [Request::Delete { id: 31 }, Request::Select { id: 30 }]);
 }

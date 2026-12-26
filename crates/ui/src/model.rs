@@ -1,12 +1,12 @@
-//! What the popup shows, without GTK (docs/ui.md, "The popup"): an entry as a row, the search,
-//! and moving the selection.
+//! What the popup shows, without a display (docs/ui.md, "The popup"): an entry as a row, and the
+//! search.
 
 use jackstay_proto::control::{Kinds, Summary, printable};
 
 /// The most entries the popup asks for; the newest first.
 pub const SHOWN: u32 = 100;
-/// The most characters of a preview on one row.
-pub const ROW_CHARS: usize = 60;
+/// The most characters of a preview on one row: more than fit, as the list cuts what does not.
+pub const ROW_CHARS: usize = 200;
 
 /// One entry as the popup shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,10 +102,25 @@ pub fn has_image(entry: &Summary) -> bool {
     entry.kinds.0 & Kinds::IMAGE != 0
 }
 
-/// The selection after moving `by` rows from `from` among `len`, kept within them.
+/// What the list says when it has no rows: nothing if the status line says why.
 #[must_use]
-pub fn step(from: Option<usize>, by: isize, len: usize) -> Option<usize> {
-    let last = len.checked_sub(1)?;
-    let Some(from) = from else { return Some(0) };
-    Some(from.saturating_add_signed(by).min(last))
+pub const fn nothing(has_reason: bool, has_entries: bool) -> &'static str {
+    match (has_reason, has_entries) {
+        (true, _) => "",
+        (false, false) => "No history",
+        (false, true) => "No match",
+    }
+}
+
+/// The row to select in a list made again: that of the first entry of `chosen` still there, which
+/// lists the old rows from the selected one down. So the same entry stays selected wherever it is
+/// now, or the next one if it is gone; the last row if none of them is there. The first if nothing
+/// was listed.
+#[must_use]
+pub fn keep(chosen: &[u64], shown: &[u64]) -> usize {
+    if chosen.is_empty() {
+        return 0;
+    }
+    let still = chosen.iter().find_map(|id| shown.iter().position(|s| s == id));
+    still.unwrap_or_else(|| shown.len().saturating_sub(1))
 }

@@ -129,12 +129,14 @@ EOF
       | awk -v want="$bin/jackstay popup" '{ p = $1; $1 = ""; sub(/^ +/, ""); if ($0 == want) print p }'
   }
 
-  # GTK trusts a theme's icon-theme.cache while it is newer than the theme's own directory, which
-  # a file added to scalable/apps does not change: on a machine where some other install made
-  # one, the tray's icon was not found and the panel showed a blank (the owner's flapper,
-  # 2026-11-12). So a cache found there is made again, or, without the tool, the directory is
-  # touched, which leaves the cache older and GTK reads the directory instead. Where there is no
-  # cache, GTK reads the directory anyway.
+  # For the releases before jackstay-ui left GTK (docs/family.md, slice 5), whose tray icon the
+  # panel finds by name; since then the program draws its own. GTK trusts a theme's
+  # icon-theme.cache while it is newer than the theme's own directory, which a file added to
+  # scalable/apps does not change: on a machine where some other install made one, the tray's icon
+  # was not found and the panel showed a blank (the owner's flapper, 2026-11-12). So a cache found
+  # there is made again, or, without the tool, the directory is touched, which leaves the cache
+  # older and GTK reads the directory instead. Where there is no cache, GTK reads the directory
+  # anyway.
   refresh_icon_cache() {
     [[ -f $theme/icon-theme.cache ]] || return 0
     if command -v gtk-update-icon-cache >/dev/null \
@@ -179,7 +181,7 @@ EOF
   if [[ -n ${GBK_FROM:-} ]]; then
     src=$GBK_FROM
   else
-    # Release binaries are built on Ubuntu 26.04 (x86_64) against its GTK and GLib.
+    # Release binaries are built on Ubuntu 26.04 (x86_64) against its C library.
     [[ $(uname -m) == x86_64 ]] || die "release binaries are x86_64 only (this is $(uname -m))"
     if [[ -z ${GBK_ANY_OS:-} ]]; then
       local id="" ver=""
@@ -225,8 +227,8 @@ Or build from source: see https://github.com/$repo#building-from-source"
   for f in "${programs[@]}" jackstay-session "${units[@]}" jackstay.desktop "${icons[@]}"; do
     [[ -f $src/$f ]] || die "missing $f in $src"
   done
-  # Every program runs here (GTK's libraries load before jackstay-ui's main), and all three are
-  # one build: the one asked for, if one was.
+  # Every program runs here (its libraries load before its main), and all three are one build:
+  # the one asked for, if one was.
   local got build=""
   for p in "${programs[@]}"; do
     chmod 755 "$src/$p"
@@ -245,7 +247,7 @@ Or build from source: see https://github.com/$repo#building-from-source"
   for unit in "${units[@]}"; do
     write_file "$unit_dir/$unit" 0644 <"$src/$unit"
   done
-  # The tray's icon, named by its IconName and found through its IconThemePath (docs/ui.md).
+  # The tray icon of the releases before slice 5 (refresh_icon_cache).
   for icon in "${icons[@]}"; do
     write_file "$icon_dir/$icon" 0644 <"$src/$icon"
   done

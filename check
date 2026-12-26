@@ -55,19 +55,22 @@ workspace_lints_opt_in() {
   return "$missing"
 }
 
-# The family's codecs come from git (docs/family.md, slice 4): in every lockfile, from one full
-# commit, named in the manifest, so neither a branch, a tag nor a short hash can move what is built.
+# The family's codecs and toolkit come from git (docs/family.md, slices 4 and 5): in every lockfile,
+# each repository from one full commit, named in the manifest, so neither a branch, a tag nor a
+# short hash can move what is built, and the toolkit's codecs are ours, not a second copy.
 # And paranoid-jpeg without its `threads`: the thumbnail helper's filter kills one that starts a
 # thread, which no test of ours would see unless its image were large enough for them.
-codecs_pinned() {
-  local list locks sources commits jpeg
+family_pinned() {
+  local list locks sources commits twice jpeg
   list=$(git ls-files -- Cargo.lock 'crates/*/fuzz/Cargo.lock') || return 1
   [[ -n "$list" ]] || { printf 'no lockfiles found\n'; return 1; }
   mapfile -t locks <<<"$list"
-  # Each package is a paragraph; a codec from anywhere but its repository would escape the rest.
-  if perl -00 -ne 'print "$ARGV: $_" if /^name = "paranoid-/m
-      && !m{^source = "git\+https://github\.com/odclcslkrpb5k/paranoid-codecs\?}m' "${locks[@]}" | grep .; then
-    printf 'a codec is not from its git repository\n'
+  # Each package is a paragraph; one from anywhere but its repository would escape the rest.
+  if perl -00 -ne 'next unless /^name = "paranoid-(ui)?/m;
+      my $from = $1 ? "paranoid-ui" : "paranoid-codecs";
+      print "$ARGV: $_" unless m{^source = "git\+https://github\.com/odclcslkrpb5k/$from\?}m' \
+      "${locks[@]}" | grep .; then
+    printf 'a crate of the family is not from its git repository\n'
     return 1
   fi
   sources=$(grep -H '^source = "git+' -- "${locks[@]}") || { printf 'no git sources found\n'; return 1; }
@@ -75,9 +78,10 @@ codecs_pinned() {
     printf 'a git dependency is not pinned to a full commit\n'
     return 1
   fi
-  commits=$(sed -E 's/.*#([0-9a-f]{40})"$/\1/' <<<"$sources" | sort -u)
-  if [[ "$commits" == *$'\n'* ]]; then
-    printf 'the codecs are pinned to different commits:\n%s\n' "$commits"
+  commits=$(sed -E 's|.*/([^/?]+)\?rev=.*#([0-9a-f]{40})"$|\1 \2|' <<<"$sources" | sort -u)
+  twice=$(cut -d ' ' -f 1 <<<"$commits" | uniq -d)
+  if [[ -n "$twice" ]]; then
+    printf '%s is pinned to different commits:\n%s\n' "$twice" "$commits"
     return 1
   fi
   jpeg=$(cargo tree --workspace --locked --edges normal,build,dev --prefix none \
@@ -88,7 +92,7 @@ codecs_pinned() {
     printf 'paranoid-jpeg is built with threads: %s\n' "$jpeg"
     return 1
   fi
-  printf 'the codecs are at %s, without threads\n' "$commits"
+  printf '%s\nparanoid-jpeg without threads\n' "$commits"
 }
 
 # cargo-deny 0.20.2 leaves dev-dependencies from outside the workspace out of the graph its
@@ -178,7 +182,7 @@ step "format" cargo fmt --all --check
 for f in "${fuzz[@]}"; do
   step "format (fuzz targets, ${f%/Cargo.toml})" cargo fmt --manifest-path "$f" --check
 done
-step "codecs pinned, without threads" codecs_pinned
+step "family pinned, codecs without threads" family_pinned
 step "clippy" cargo clippy --workspace --all-targets --locked -- -D warnings
 # The quick steps before the tests, which take minutes: a broken install or dependency fails in
 # seconds, and prove-checks' plants for them never wait for the tests.

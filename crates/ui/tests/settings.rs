@@ -96,13 +96,7 @@ impl Desk {
     }
 
     fn visible(&self) -> bool {
-        let out = ok(self
-            .ui
-            .x
-            .command("xdotool")
-            .args(["search", "--onlyvisible", "--name", "Jackstay settings"])
-            .output());
-        out.status.success()
+        self.ui.shows("Jackstay settings")
     }
 
     /// The window's height in pixels.
@@ -119,19 +113,11 @@ impl Desk {
     fn open(&self) {
         ok(ui_socket::request(&self.ui.runtime, Ask::Settings, Duration::from_secs(5)));
         eventually("the settings window", || self.visible());
-        // Settled: shown, filled and focused before keys are sent.
-        std::thread::sleep(Duration::from_millis(300));
+        self.ui.focus("Jackstay settings");
     }
 
     fn keys(&self, keys: &[&str]) {
         self.ui.keys(keys);
-    }
-
-    /// A button's mnemonic: GTK 3 shows the press for 250 ms before the click, and keys sent
-    /// sooner would arrive first.
-    fn press(&self, mnemonic: &str) {
-        self.ui.keys(&[mnemonic]);
-        std::thread::sleep(Duration::from_millis(400));
     }
 
     fn typed(&self, text: &str) {
@@ -236,7 +222,7 @@ fn a_configuration_the_daemon_refuses_is_replaced_on_save() {
     d.open();
     assert!(d.height() > plain + 40, "no warning the second time");
     // What the bottom line says does not take its place.
-    d.press("alt+g");
+    d.keys(&["alt+g"]);
     d.keys(&["j", "Escape"]);
     assert!(d.height() > plain + 40, "the warning went");
 }
@@ -305,7 +291,7 @@ fn the_hotkey_is_bound_in_xfces_shortcuts_replacing_the_old_one() {
     );
     let d = desk("hotkey", &start, Some(ENTRY));
     d.open();
-    d.press("alt+g");
+    d.keys(&["alt+g"]);
     d.keys(&["ctrl+alt+j", "alt+s"]);
     d.closed();
     assert_eq!(
@@ -320,15 +306,16 @@ fn the_hotkey_is_bound_in_xfces_shortcuts_replacing_the_old_one() {
     // Esc stops asking, and nothing changes.
     let before = d.read("xfconf");
     d.open();
-    d.press("alt+g");
+    d.keys(&["alt+g"]);
     d.keys(&["Escape", "alt+s"]);
     d.closed();
     assert_eq!(d.read("xfconf"), before);
     // Keys another command or the window manager has, and keys without a modifier, are refused,
     // still asking: the next keys are taken.
     d.open();
-    d.press("alt+g");
-    d.keys(&["alt+F2", "super+d", "j", "ctrl+alt+k", "alt+s"]);
+    d.keys(&["alt+g"]);
+    // Num Lock is no part of a shortcut.
+    d.keys(&["alt+F2", "super+d", "j", "Num_Lock", "ctrl+alt+k", "Num_Lock", "alt+s"]);
     d.closed();
     assert_eq!(
         d.read("xfconf"),
@@ -339,7 +326,7 @@ fn the_hotkey_is_bound_in_xfces_shortcuts_replacing_the_old_one() {
     );
     // Removed.
     d.open();
-    d.press("alt+r");
+    d.keys(&["alt+r"]);
     d.keys(&["alt+s"]);
     d.closed();
     assert!(!d.read("xfconf").contains(&popup), "{}", d.read("xfconf"));
@@ -351,7 +338,7 @@ fn the_hotkey_is_bound_in_xfces_shortcuts_replacing_the_old_one() {
 fn starting_at_login_is_the_autostart_entrys_hidden_key() {
     let d = desk("login", "", Some(ENTRY));
     d.open();
-    d.press("alt+l");
+    d.keys(&["alt+l"]);
     d.keys(&["alt+s"]);
     d.closed();
     assert_eq!(
@@ -359,7 +346,7 @@ fn starting_at_login_is_the_autostart_entrys_hidden_key() {
         "[Desktop Entry]\nHidden=true\nType=Application\nName=Jackstay\nExec=/b/jackstay-session\n"
     );
     d.open();
-    d.press("alt+l");
+    d.keys(&["alt+l"]);
     d.keys(&["alt+s"]);
     d.closed();
     assert!(d.entry().contains("Hidden=false\n"));
@@ -373,7 +360,7 @@ fn without_xfconf_or_an_autostart_entry_the_limits_still_save() {
     d.open();
     // Neither can be changed: the keys do nothing.
     for mnemonic in ["alt+g", "alt+l", "alt+r"] {
-        d.press(mnemonic);
+        d.keys(&[mnemonic]);
     }
     d.keys(&["ctrl+alt+j"]);
     d.keys(&["alt+e", "ctrl+a"]);
@@ -424,7 +411,7 @@ fn asked_for_during_a_save_the_window_still_opens() {
     d.open();
     d.keys(&["alt+e", "ctrl+a"]);
     d.typed("31");
-    d.press("alt+s");
+    d.keys(&["alt+s"]);
     d.keys(&["Escape"]);
     d.closed();
     ok(ui_socket::request(&d.ui.runtime, Ask::Settings, Duration::from_secs(5)));

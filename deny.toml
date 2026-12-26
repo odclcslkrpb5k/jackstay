@@ -20,8 +20,11 @@ wildcards = "deny"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# The family's codecs, pinned to a full commit (the gate's "codecs pinned" step).
-allow-git = ["https://github.com/odclcslkrpb5k/paranoid-codecs"]
+# The family's codecs and toolkit, each pinned to a full commit (the gate's "family pinned" step).
+allow-git = [
+  "https://github.com/odclcslkrpb5k/paranoid-codecs",
+  "https://github.com/odclcslkrpb5k/paranoid-ui",
+]
 
 # libFuzzer's own C++ sources, bundled by libfuzzer-sys, are under NCSA (permissive).
 # Fuzz builds only; nothing shipped links it. See docs/dependencies.md.
@@ -29,16 +32,33 @@ allow-git = ["https://github.com/odclcslkrpb5k/paranoid-codecs"]
 crate = "libfuzzer-sys"
 allow = ["NCSA"]
 
-# Build-time only, through gtk-rs's build scripts and macros: proc-macro2's Unicode tables are under
-# Unicode-3.0 (permissive); system-deps' cfg-expr uses target-lexicon, Apache-2.0
-# with LLVM's exception, which only adds permissions. Neither is in a shipped binary's code.
+# Build-time only, through proc macros: proc-macro2's Unicode tables are under Unicode-3.0
+# (permissive), not in a shipped binary's code.
 [[licenses.exceptions]]
 crate = "unicode-ident"
 allow = ["Unicode-3.0"]
 
+# What the toolkit's font reader (read-fonts) brings, both permissive: ICU4X's yoke and zerofrom
+# with their macros, and its hash function.
 [[licenses.exceptions]]
-crate = "target-lexicon"
-allow = ["Apache-2.0 WITH LLVM-exception"]
+crate = "yoke"
+allow = ["Unicode-3.0"]
+
+[[licenses.exceptions]]
+crate = "yoke-derive"
+allow = ["Unicode-3.0"]
+
+[[licenses.exceptions]]
+crate = "zerofrom"
+allow = ["Unicode-3.0"]
+
+[[licenses.exceptions]]
+crate = "zerofrom-derive"
+allow = ["Unicode-3.0"]
+
+[[licenses.exceptions]]
+crate = "foldhash"
+allow = ["Zlib"]
 
 # The link's TLS (docs/link.md, "Dependencies this adds"): ring and the crates around it are under
 # ISC, and subtle under BSD-3-Clause; both permissive. Named here, crate by

@@ -3,7 +3,7 @@
 How Jackstay comes to hold the family's line (paranoid-codecs, Mainsheet, Cartouche): no `unsafe`,
 and nothing third-party that is not justified, the default being to build it ourselves. Status:
 **accepted 2026-12-23** (owner), red-teamed twice (passes 1 and 2, at the end). Slices 1, 2,
-4 (2026-12-25) and 3 (2026-12-26) are built. The counts below are from a7ebe3f; the ledger
+4 (2026-12-25), 3 and 5 (2026-12-26) are built. The counts below are from a7ebe3f; the ledger
 (docs/dependencies.md) holds the current ones.
 
 ## The owner's decisions (2026-12-21)
@@ -35,7 +35,7 @@ overlap):
 
 | Area | Crates | With `unsafe` | Plan |
 |---|---|---|---|
-| UI: GTK 3 and its family | 35 | 27 | Slice 5 |
+| UI: GTK 3 and its family | 35 | 27 | Slice 5, done |
 | Link: quinn, rustls, ring, tokio | 39 | 31 | stays (owner) |
 | Thumbnails: `image`, its decoders, `seccompiler`, `libc` | 28 | 19 | Slice 4 |
 | X11: `x11rb`, `rustix`, `linux-raw-sys` | 14 | 9 | stays (family) |
@@ -276,9 +276,30 @@ Each is its own commit, gated, shipped on the owner's word.
    - **Scale:** the toolkit has no output scale yet: text follows the font settings, while bevels,
      scrollbars and spacing are fixed pixels. Athena's screens are 5120×2880; the owner judges
      there whether they are too small, and a request goes to the toolkit if so.
+   - **Done 2026-12-26.** The binary links the C library, `libm` and `libgcc`; it linked some 70
+     libraries. Against the GTK build, on athena in the dev container under Xvfb (which keeps the
+     owner's screen out of it, and leaves out the window manager and the hotkey daemon, alike for
+     both), with the host's fonts, 100 entries, a fifth of them thumbnails, two fifths CJK and
+     emoji, 40 openings after the first, two rounds:
+
+     | | GTK 3 | paranoid-ui |
+     |---|---|---|
+     | Asked to text drawn, median | 87 and 79 ms | 4.8 and 4.4 ms |
+     | the slowest | 145 ms | 21 ms |
+     | the first opening | 233 and 85 ms | 32 and 17 ms |
+     | Memory (PSS) at rest / open | 55-58 / 68 MB | 9 / 13 MB |
+     | Wake-ups, 10 s open / 20 s closed | 42-48 / 0 | 1 / 0 |
+
+     The criteria above are met. The tray on a real panel was tried with the toolkit's gallery
+     only (above); Jackstay's own icon runs against a stand-in panel, and on the three machines at
+     rollout.
+   - **Not as planned:** the icon files, `install.sh`'s icon-cache handling and the README's note
+     stay while a GTK release is the published one or the rollback: `install.sh` is fetched from
+     `main` whatever release it installs. They go once no release worth going back to needs them.
    - **Changes the owner will see:** the toolkit's CLASSIC look instead of the desktop's GTK
      theme; the tray menu drawn by Jackstay; no input methods, no accessibility interface, and no
-     shaping or bidirectional text (the toolkit's known gaps).
+     shaping or bidirectional text (the toolkit's known gaps). The popup closes if it cannot get the
+     keyboard within a second (only the reason stays, if something failed), and when another Jackstay window opens.
 
 **Order and cost.** 1, then 2 and 3 in either order, then 4 and 5, which wait on the codecs and
 the toolkit respectively and may take longest.

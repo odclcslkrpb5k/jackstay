@@ -1,6 +1,8 @@
 # The desktop side (M2)
 
-`jackstay-ui` (`crates/ui`), in Rust with gtk3-rs (plan §4.3). It holds no history: everything it
+`jackstay-ui` (`crates/ui`), in Rust on
+[paranoid-ui](https://github.com/odclcslkrpb5k/paranoid-ui), the family's own X11 toolkit
+(docs/family.md, slice 5; GTK 3 until 2026-12-26). It holds no history: everything it
 shows comes from `jackstayd` over the control socket, and everything it changes goes back the same
 way. The settings are the exception: they are files, and Xfce's own shortcuts (below).
 
@@ -11,27 +13,40 @@ way. The settings are the exception: they are files, and Xfce's own shortcuts (b
 
 - A popup window (override-redirect) of about 520 pixels wide, kept within the pointer's monitor's
   work area. Its list is 420 pixels tall however few entries it holds, so the popup is the same
-  size on every machine and does not grow as the history fills (2026-11-13). It lists the newest 100 entries, newest first; the one on the clipboard is bold. A row
-  is the start of the entry's text on one line (60 characters), or what it holds when it has no
-  text (Image, Files, Rich text), with its size, "pinned" and where it was copied from. An image
+  size on every machine and does not grow as the history fills (2026-11-13). It lists the newest
+  100 entries, newest first; the one on the clipboard is bold. A row is the start of the entry's
+  text on one line, as much as fits, or what it holds when it has no text (Image, Files, Rich text), with its size, "pinned" and where it was copied from. An image
   entry also shows its thumbnail, left of the title; with no text, the title is its image's size
   ("Image 1920×1080"). See "Thumbnails" below.
 - The window manager gives a popup window no focus, so it grabs the keyboard and pointer itself.
   A hotkey's own grab can still be held for a moment after it fires, so a refused grab is tried
-  again every 25 ms for a second.
+  again every 25 ms for a second. A popup still without it then closes, since no key would reach
+  it. If it says why something failed, that stays, alone with a **Close** button: no history is
+  left on a screen another program may have locked, and no click or key in it changes the clipboard. Asking for
+  the popup again opens a new one (a click on the tray icon only closes the old one, as with any
+  open popup). Opening another Jackstay window (the settings, the tray's question) closes it too.
 - Typing filters: every word, in any case, anywhere in the preview or the source. Only the
   preview is searched (the daemon sends the first 200 characters), not text past it.
 - Keys: Up, Down, Page Up and Page Down move; Enter puts the selected entry on the clipboard and
   closes; Ctrl+P pins or unpins; Ctrl+D deletes; Esc closes. A click on a row puts it on the
   clipboard; a click outside closes. With Shift, a click or Enter then also opens an image entry
   in a viewer ("Opening an image", below).
+- Tab reaches the buttons, and Enter then presses the one it is on. Moving the selection gives the
+  keyboard back to the search, so Enter always pastes a selection just moved.
+- Opening and typing select the first row. After a pin or a delete the list is made again with the
+  same entry selected, or the next one if it was deleted (the one before, if it was the
+  last).
 - **Clear clipboard** (Alt+C) clears at once and closes. **Clear history** (Alt+H) asks first: the
   button becomes "Clear N entries? Press again", and a second press clears every unpinned entry
-  and the clipboard. Closing forgets the first press. GTK does not activate button mnemonics in a
-  popup window, so Alt+C and Alt+H are handled as keys.
+  and the clipboard. Closing forgets the first press.
 - Nothing is filtered or hidden (plan §3): a copied password shows like anything else, and
   clearing is how to get rid of it.
-- If the daemon cannot be reached, the popup opens anyway, empty, saying why.
+- If the daemon cannot be reached, the popup opens anyway, empty, saying why. A paste, clear, pin or
+  delete that failed is said there too (a closed popup opens again for it), and in the journal
+  (`journalctl --user -u jackstay-ui`), until the popup closes or another pin or delete is asked for.
+- Fonts are found with fontconfig's `fc-match`, which any desktop with GTK has; without it
+  `jackstay-ui` stops, saying so. The toolkit keeps the answers in `~/.cache/paranoid-ui/`: the
+  fonts installed, nothing of what was shown.
 
 ## Opening an image
 
@@ -65,16 +80,16 @@ command in `config.toml`'s `popup.image_viewer`. On any other entry Shift change
 ## Thumbnails
 
 The daemon decodes images, confined (docs/daemon.md, "Thumbnails"); the popup only shows the
-pixels it is sent, as a `GdkPixbuf` wrapped around them (`Pixbuf::from_bytes`, no loader), so
-gdk-pixbuf's decoders never see clipboard bytes (plan §4.3).
+pixels it is sent, as they are: the toolkit's image decoders never see clipboard bytes (plan §4.3),
+only drawings of our own.
 
 - Once a list arrives, the popup asks for the thumbnail of each image entry it does not know yet,
   top first, through a connection of its own (a second worker), so a paste never waits behind
   them. One still being made is asked again while the popup is open, after 200 ms, then 400, up
   to once a second, at most 60 times an opening, and never twice at once however often the list
   is refreshed. A request that failed (the daemon restarting) is asked again at the next listing.
-- An image row has the room of a full thumbnail, 128 by 64 pixels, from the start, with the
-  theme's image icon until the thumbnail comes, or for good if there is none: nothing moves under
+- An image row has the room of a full thumbnail, 128 by 64 pixels, from the start, with a
+  picture of ours until the thumbnail comes, or for good if there is none: nothing moves under
   the pointer when it arrives. It fills in its row where it is: the list is not rebuilt, so the
   selection and the search stay.
 - Thumbnails are kept by entry and size, so the next popup shows them at once; one whose entry
@@ -83,32 +98,21 @@ gdk-pixbuf's decoders never see clipboard bytes (plan §4.3).
 
 ## The tray
 
-A StatusNotifierItem, which Xfce 4.20's systray hosts beside the legacy XEmbed icons (clipman's
-among them). A click on the icon opens the history popup at the pointer, as clipman's icon opens
-its history. The menu, which the panel draws and opens, has **Show history**, **Clear
-clipboard**, **Clear history…**, which asks first in a dialog whose default is Cancel (the
-popup's second press cannot work from a menu), and **Settings…**.
+An icon in the panel's notification area, docked over XEMBED as clipman's is. A click on it opens
+the history popup at the pointer, as clipman's icon opens its history. Its menu, on the other
+button, has **Show history**, **Clear clipboard**, **Clear history…**, which asks first in a dialog
+whose default is Cancel (the popup's second press cannot work from a menu), and **Settings…**.
 
-- Exported through GLib's own D-Bus (gio), which gtk-rs links already: the
-  `org.kde.StatusNotifierItem` interface at `/StatusNotifierItem` and `com.canonical.dbusmenu` at
-  `/MenuBar`, under the name `org.kde.StatusNotifierItem-<pid>-1`. The plan named the `ksni`
-  crate; it would have added 107 crates (zbus and an async runtime) for two small interfaces.
-  gtk-rs 0.19 does not bind `GtkStatusIcon`, so clipman's XEmbed icon is not an option without
-  `unsafe`.
-- The item registers with `org.kde.StatusNotifierWatcher` only once its name is owned (a host
-  quick to look would otherwise find nothing), and again whenever a watcher appears: a panel
-  restarted, or started after the UI.
-- The icon is `jackstay` (data/icons), installed by `tools/install` into
-  `~/.local/share/icons/hicolor/scalable/apps` and named to the panel through `IconThemePath`.
-  GTK trusts a theme's `icon-theme.cache` while it is newer than the theme's directory, and a
-  file added to `scalable/apps` leaves that directory's time alone: on the owner's laptop
-  (2026-11-12) a cache made by another program's install hid the icon, and the panel showed a
-  blank that still opened the menu. `install.sh` makes such a cache again (or, without
-  `gtk-update-icon-cache`, touches the directory) on install and uninstall.
-- Without a session bus there is no tray, and the journal says so; the popup still works from
-  its hotkey.
-- A reply of the wrong D-Bus type is dropped by GLib, and the host shows no menu: the menu's
-  replies are built as tuples of their members, and `tests/tray_menu.rs` checks every type.
+- The toolkit docks the icon, waits for a panel while there is none, and docks again after one
+  restarts. It draws the menu too, so the menu looks like the popup, not like the panel.
+- The picture is `data/icons/jackstay.svg`, built into the program and drawn at 48, 32, 22 and 16
+  pixels; the smallest that fills the panel's room is used. Nothing is looked up in an icon theme,
+  and no session bus is needed.
+- The panel lists it by the program's name among its legacy items (Panel Preferences, Status Tray
+  Plugin), where it can be hidden.
+- Until 2026-12-26 it was a StatusNotifierItem on the session bus, with its icon found by name in
+  `~/.local/share/icons`. `install.sh` still installs those files, and refreshes an icon cache that
+  would hide them, since `GBK_VERSION` can install a release from before.
 
 ## Settings
 
@@ -132,7 +136,8 @@ popup's second press cannot work from a menu), and **Settings…**.
   (the `jackstay` beside `jackstay-ui`). **Change…** takes the next keys pressed (Esc stops);
   Esc alone stops (Ctrl+Esc and the like can be bound). They need Ctrl, Alt or Super unless they
   are a function key, and keys another command or a window manager action has are refused,
-  named (Xfce's defaults too, until it has copied them to its custom bindings). Saving binds the
+  named (Xfce's defaults too, until it has copied them to its custom bindings). Hyper and Meta, where
+  a keyboard layout has them as modifiers of their own, and AltGr cannot be part of a hotkey. Saving binds the
   new keys first, then removes the popup's other bindings; a save that leaves the hotkey alone
   leaves every binding alone. Without `xfconf-query` the hotkey cannot be changed here.
 - **Start at login:** `Hidden` in `~/.config/autostart/jackstay.desktop`, as Xfce's Session and
@@ -145,11 +150,12 @@ of its own, so a slow `xfconf-query` or `systemctl` never stalls the popup.
 
 ## Threads
 
-The GTK thread never touches a socket. A worker thread owns the connection to `jackstayd`
-(reconnecting once if the daemon restarted, a 3 s limit on each exchange), and another serves the
-UI's socket. Both hand their results to the GTK thread through `MainContext::invoke`; glib 0.22
-has no Unix file-descriptor sources to watch the sockets from the main loop. A stalled daemon
-leaves the popup waiting for its list, never frozen.
+The thread that runs the toolkit never touches a socket. A worker thread owns the connection to
+`jackstayd` (reconnecting once if the daemon restarted, a 3 s limit on each exchange), another asks
+for thumbnails, another reads and saves the settings, and another serves the UI's socket. Each
+hands its results over as messages, through the toolkit's `Proxy`, and all state is changed in one
+place (`crates/ui/src/app.rs`). A stalled daemon leaves the popup waiting for its list, never
+frozen.
 
 ## The UI's socket
 
@@ -174,19 +180,17 @@ keyboard shortcuts (`/commands/custom/KEYS` in the `xfce4-keyboard-shortcuts` ch
 
 ## Tests
 
-`crates/ui/tests/tray.rs` runs the UI on a private session bus with a stand-in watcher, and plays
-the panel with `gdbus`: the item's registration and properties, the menu's layout, a click on the
-icon, each menu item (the dialog's Cancel default included), a host's `EventGroup`, a panel
-restarting, and no session bus at all. The tests give every UI `DBUS_SESSION_BUS_ADDRESS`
-(`disabled:` when they want no bus): unset, GLib would try to start one.
+`crates/ui/tests/tray.rs` runs the UI against a stand-in for the panel's notification area, which
+takes the tray selection and embeds the icon: a click on the icon, each menu item (the dialog's
+Cancel default included), a panel restarting, and no panel at all.
 
 `crates/ui/tests/settings.rs` runs the settings window on Xvfb with `xfconf-query` and `systemctl`
 stood in for by scripts: a limit saved (and only it, with exact bytes kept) and the daemon
 restarted; nothing saved when nothing changed, on Cancel or Esc, or for limits the daemon would
 refuse; a refused file warned of and replaced; failures keeping the window open; the hotkey rebound,
 refused when taken or without a modifier, and removed; starting at login turned off and on; no
-`xfconf-query` or autostart entry. GTK 3 clicks a button reached by its mnemonic only after showing
-the press for 250 ms, so the tests wait that long before the next key. `xdotool key F9` adds an Alt
+`xfconf-query` or autostart entry. There is no window manager on
+that Xvfb, so the tests give the window the focus themselves. `xdotool key F9` adds an Alt
 press (the F-keys' Ctrl+Alt level in the keymap), so a bare function key is tested without a
 display, in `tests/desktop.rs`, with the shortcut listing, the autostart entry and the fields'
 mapping.
@@ -197,5 +201,5 @@ moving, searching, Ctrl+D and Ctrl+P keeping the popup open, Alt+C, Alt+H's two 
 outside, no daemon, and a second UI refused. With `systemd-run` stood in for by a script: Shift+click
 and Shift+Enter on an image, the configured command, no viewer without Shift, for text or after a
 refused paste, and the popup opening again when the viewer does not start (what it then says is in
-`crates/ui/tests/viewer.rs`). `crates/ui/tests/model.rs` covers rows, search and
-moving without a display.
+`crates/ui/tests/viewer.rs`). `crates/ui/tests/model.rs` covers rows and
+search without a display.

@@ -1,4 +1,4 @@
-//! The settings window's fields and the configuration they edit, without GTK (docs/ui.md,
+//! The settings window's fields and the configuration they edit, without the toolkit (docs/ui.md,
 //! "Settings"). Sizes are shown in whole MiB; a size the file gives in bytes is kept as it is
 //! unless its field is changed.
 

@@ -26,7 +26,6 @@ crates/[a-z0-9-]+/examples/[a-z0-9-]+\.rs
 crates/[a-z0-9-]+/tests/([a-z0-9_]+/)?[a-z0-9_]+\.(rs|proptest-regressions)
 crates/jackstayd/tests/conformance/office\.py
 crates/jackstayd/tests/conformance/clients/[a-z0-9]+\.(c|cpp)
-crates/ui/tests/helpers/[a-z0-9]+\.c
 tests/stand-in
 
 # Fuzzing. A corpus file is named by its SHA-1, as cargo-fuzz names it, or is a seed of ours.

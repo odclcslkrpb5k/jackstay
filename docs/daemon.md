@@ -206,7 +206,7 @@ are still to come). `List` still answers byte for byte as version 5 did. A clien
 ## Thumbnails
 
 The popup shows a thumbnail of each image entry (docs/ui.md, "Thumbnails"); the daemon makes them
-(plan §4.3: the UI's gdk-pixbuf never decodes clipboard bytes, and neither does the daemon).
+(plan §4.3: the UI never decodes clipboard bytes, and neither does the daemon's own process).
 
 - **Which entries.** After every change to the history (`crates/jackstayd/src/thumbnails.rs`),
   each entry holding a kept `image/*` target and no thumbnail of its current content is queued;

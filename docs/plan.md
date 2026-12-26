@@ -171,6 +171,9 @@ network thread.
 
 #### `jackstay-ui` — Rust + gtk3-rs
 
+*Since 2026-12-26 on paranoid-ui, the family's own toolkit, with the tray over XEMBED (docs/ui.md;
+docs/family.md, slice 5). What follows is the plan as decided in October.*
+
 History popup, settings window and tray icon. Talks to the daemon over a Unix socket in
 `$XDG_RUNTIME_DIR` (directory 0700, peer checked with `SO_PEERCRED`). The protocol's types live in
 one crate that both processes use (RP-5, TS-7), so the two sides cannot drift.
@@ -279,7 +282,7 @@ libxkbcommon, until docs/input.md removed the need).
 | `net` | QUIC sessions, pairing, reconnect | forbidden |
 | `input` | Input sharing's logic with no X: layouts, edges, the secondary's pointer, keymap translation, spans (docs/input.md) | forbidden |
 | `jackstayd` | Wires the above into threads and channels; config; supervision | forbidden |
-| `jackstay-ui` | gtk3-rs popup, settings, ksni tray | forbidden in our code |
+| `jackstay-ui` | popup, settings, tray (gtk3-rs until slice 5 of docs/family.md) | forbidden in our code |
 | `jackstay` | CLI: `popup`, `clear`, `switch <screen>`, `lock`, `status`, `pair`; a thin socket client | forbidden |
 
 Logic lives in `clip`, `selection` and `proto`, which need no display server and are tested by

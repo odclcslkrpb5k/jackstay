@@ -8,10 +8,11 @@ use jackstay_ui::desktop::{
     Places, bound_to, listing, load, starts_at_login, taken, with_hidden, write_file,
 };
 use jackstay_ui::form::{self, Fields, RANGES};
-use jackstay_ui::settings::hotkey_modifiers;
+use jackstay_ui::settings::is_allowed;
 use jackstayd::config::{
     Config, MAX_BYTES, MAX_ENTRIES, MAX_PER_ENTRY, MAX_PER_TARGET, MAX_PINNED,
 };
+use paranoid_ui::Hotkey;
 
 #[track_caller]
 fn ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
@@ -284,26 +285,18 @@ fn the_fields_ranges_are_the_daemons() {
 
 #[test]
 fn a_hotkey_needs_ctrl_alt_or_super_unless_it_is_a_function_key() {
-    use gtk::gdk::ModifierType as M;
-    use gtk::gdk::keys::constants as k;
-    let none = M::empty();
-    assert_eq!(hotkey_modifiers(*k::j, none), None, "a key people type");
-    assert_eq!(hotkey_modifiers(*k::j, M::SHIFT_MASK), None);
-    assert_eq!(hotkey_modifiers(*k::j, M::CONTROL_MASK), Some(M::CONTROL_MASK));
-    assert_eq!(hotkey_modifiers(*k::j, M::MOD1_MASK), Some(M::MOD1_MASK));
-    assert_eq!(hotkey_modifiers(*k::F1, none), Some(none));
-    assert_eq!(hotkey_modifiers(*k::F35, M::SHIFT_MASK), Some(M::SHIFT_MASK));
-    // Super as X reports it, and what is not a modifier of a hotkey (Num Lock, a button).
-    assert_eq!(hotkey_modifiers(*k::v, M::MOD4_MASK), Some(M::SUPER_MASK));
-    let noise = M::MOD2_MASK | M::BUTTON1_MASK | M::LOCK_MASK;
-    assert_eq!(hotkey_modifiers(*k::v, M::CONTROL_MASK | noise), Some(M::CONTROL_MASK));
-    assert_eq!(hotkey_modifiers(*k::v, noise), None);
-    // Every modifier Xfce names is kept in the name.
-    let all = M::CONTROL_MASK
-        | M::SHIFT_MASK
-        | M::MOD1_MASK
-        | M::SUPER_MASK
-        | M::HYPER_MASK
-        | M::META_MASK;
-    assert_eq!(hotkey_modifiers(*k::v, all | noise), Some(all));
+    for (keys, allowed) in [
+        ("j", false),
+        ("<Shift>j", false),
+        ("space", false),
+        ("<Primary>j", true),
+        ("<Alt>j", true),
+        ("<Super>v", true),
+        ("<Shift><Super>v", true),
+        ("F1", true),
+        ("<Shift>F35", true),
+    ] {
+        let parsed: Hotkey = keys.parse().unwrap_or_else(|e| panic!("{keys}: {e:?}"));
+        assert_eq!(is_allowed(parsed), allowed, "{keys}");
+    }
 }

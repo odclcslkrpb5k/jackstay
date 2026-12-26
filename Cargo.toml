@@ -30,6 +30,8 @@ paranoid-jpeg = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/pa
 paranoid-pixels = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
 paranoid-png = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
 paranoid-webp = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
+# The toolkit of jackstay-ui. It pins the codecs too: at the same commit, or there would be two.
+paranoid-ui = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "a5ac36f99055a7025d3eb583b7b1db30a1f817b5" }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 
 # Unoptimised, these take a second for 15 MB, and tests hash hundreds.
