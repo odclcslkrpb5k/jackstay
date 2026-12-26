@@ -344,6 +344,7 @@ At start, after the lock:
 | `input.left`, `.right`, `.top`, `.bottom` | none | the paired peer beyond that side: its fingerprint, or a name only one peer has (1–255 bytes) |
 | `input.return_key` | `"Scroll_Lock"` | the primary's key that brings the pointer back at once while it is on a peer: `Scroll_Lock`, `Pause`, `Break`, `Print`, `Insert`, `Menu`, `F1`–`F24`, or a keysym as `0x…`; after `Shift+` for one with Shift; `"none"` for no key |
 | `input.lock_key` | `"Shift+Scroll_Lock"` | the key that locks the pointer to the peer it is on, until pressed again; written as `return_key` |
+| `popup.image_viewer` | `"cartouche --from-clipboard"` | the shell command the popup's Shift+click opens an image with (docs/ui.md, "Opening an image"), up to 4096 bytes; read by `jackstay-ui` at each use |
 
 Parsed once at start into a typed config; an unknown key or a bad value refuses (exit 2) with the
 key named in the journal. The whole history is held in memory, within these limits. The settings

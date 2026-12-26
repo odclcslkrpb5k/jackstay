@@ -233,6 +233,13 @@ pub fn serve(
     }
 }
 
+/// A program at `path` that runs the bash commands `body` (tests/stand-in says how, and why).
+pub fn stand_in(path: &Path, body: &str) {
+    ok(std::fs::write(format!("{}.sh", path.display()), body));
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/stand-in");
+    ok(std::os::unix::fs::symlink(script, path));
+}
+
 pub struct Ui {
     pub x: Xvfb,
     pub runtime: PathBuf,

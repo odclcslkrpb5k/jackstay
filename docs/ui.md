@@ -23,7 +23,8 @@ way. The settings are the exception: they are files, and Xfce's own shortcuts (b
   preview is searched (the daemon sends the first 200 characters), not text past it.
 - Keys: Up, Down, Page Up and Page Down move; Enter puts the selected entry on the clipboard and
   closes; Ctrl+P pins or unpins; Ctrl+D deletes; Esc closes. A click on a row puts it on the
-  clipboard; a click outside closes.
+  clipboard; a click outside closes. With Shift, a click or Enter then also opens an image entry
+  in a viewer ("Opening an image", below).
 - **Clear clipboard** (Alt+C) clears at once and closes. **Clear history** (Alt+H) asks first: the
   button becomes "Clear N entries? Press again", and a second press clears every unpinned entry
   and the clipboard. Closing forgets the first press. GTK does not activate button mnemonics in a
@@ -31,6 +32,35 @@ way. The settings are the exception: they are files, and Xfce's own shortcuts (b
 - Nothing is filtered or hidden (plan §3): a copied password shows like anything else, and
   clearing is how to get rid of it.
 - If the daemon cannot be reached, the popup opens anyway, empty, saying why.
+
+## Opening an image
+
+Shift+click on an entry that holds an image, or Shift+Enter with it selected, does what the click
+does, then starts an image viewer:
+[Cartouche](https://github.com/odclcslkrpb5k/cartouche) (`cartouche --from-clipboard`), or the
+command in `config.toml`'s `popup.image_viewer`. On any other entry Shift changes nothing.
+
+- The viewer is given nothing: it reads the clipboard itself, like any application a paste goes
+  to. So it starts only once the daemon has answered that the entry is on the clipboard, and not
+  at all if that was refused.
+- The command runs in `/bin/sh`, so one for a viewer that cannot read the clipboard can fetch the
+  image first:
+
+  ```toml
+  [popup]
+  image_viewer = "xclip -selection clipboard -o -t image/png | feh -"
+  ```
+
+  The file is read at each use, so a change needs no restart. The settings window has no field for
+  it, and keeps it when it saves.
+- It runs as a systemd unit of its own (`systemd-run --user`), not as a child of `jackstay-ui`:
+  that service ends every process in it when it stops, so an update would close the viewer.
+  `ExitType=cgroup` keeps a viewer that goes into the background. Its output is in the journal.
+- If it does not start (no such program, no user manager, a `config.toml` that is refused), the
+  popup opens again to say why. "Program not found" is the shell's status 127, so only the last
+  command of a pipeline is noticed missing; any other failure is the viewer's to show, or in the
+  journal.
+- Shift counts as the button goes down, so letting it go before the button still opens the viewer.
 
 ## Thumbnails
 
@@ -162,5 +192,8 @@ fields' mapping.
 `crates/ui/tests/popup.rs` runs the real `jackstay-ui` on Xvfb, driven with xdotool (keys go
 through its grab, as a person's do), against a stand-in daemon that records every request: Enter,
 moving, searching, Ctrl+D and Ctrl+P keeping the popup open, Alt+C, Alt+H's two presses, a click
-outside, no daemon, and a second UI refused. `crates/ui/tests/model.rs` covers rows, search and
+outside, no daemon, and a second UI refused. With `systemd-run` stood in for by a script: Shift+click
+and Shift+Enter on an image, the configured command, no viewer without Shift, for text or after a
+refused paste, and the popup opening again when the viewer does not start (what it then says is in
+`crates/ui/tests/viewer.rs`). `crates/ui/tests/model.rs` covers rows, search and
 moving without a display.

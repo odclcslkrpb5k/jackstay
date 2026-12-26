@@ -1,8 +1,8 @@
 use std::num::NonZeroUsize;
 
 use jackstayd::config::{
-    Config, ConfigError, Hotkey, Input, MAX_BYTES, MAX_ENTRIES, MAX_LINK_PORT, MAX_PER_ENTRY,
-    MAX_PER_TARGET, MAX_PINNED, MIN_LINK_PORT, parse, render,
+    Config, ConfigError, Hotkey, Input, MAX_BYTES, MAX_COMMAND, MAX_ENTRIES, MAX_LINK_PORT,
+    MAX_PER_ENTRY, MAX_PER_TARGET, MAX_PINNED, MIN_LINK_PORT, parse, render,
 };
 use proptest::prelude::*;
 
@@ -147,6 +147,22 @@ fn a_neighbour_with_quotes_or_control_characters_reads_back() {
     assert_eq!(parse(&render(&c)), Ok(c));
 }
 
+#[test]
+fn the_image_viewer_is_read_and_written() {
+    assert_eq!(Config::default().image_viewer, "cartouche --from-clipboard");
+    let command = "xclip -o -selection clipboard -t image/png | feh \"-\"";
+    let c = Config { image_viewer: command.to_owned(), ..Config::default() };
+    assert_eq!(parse(&format!("[popup]\nimage_viewer = '{command}'\n")), Ok(c.clone()));
+    assert_eq!(parse(&render(&c)), Ok(c));
+    let bad = Err(ConfigError::BadValue("popup.image_viewer".to_owned()));
+    let long = format!("\"{}\"", "x".repeat(MAX_COMMAND + 1));
+    for value in ["\"\"", "\" \"", "\"a\\u0000b\"", "5", "[\"feh\"]", &long] {
+        assert_eq!(parse(&format!("[popup]\nimage_viewer = {value}\n")), bad, "{value}");
+    }
+    let longest = "x".repeat(MAX_COMMAND);
+    assert!(parse(&format!("[popup]\nimage_viewer = \"{longest}\"\n")).is_ok());
+}
+
 proptest! {
     #[test]
     fn render_reads_back(
@@ -159,6 +175,7 @@ proptest! {
         port in MIN_LINK_PORT..=MAX_LINK_PORT,
         primary in any::<bool>(),
         sides in proptest::collection::vec(proptest::option::of("\\PC{1,40}"), 4),
+        viewer in "[^\\x00]{0,40}[!-~]",
         keys in proptest::collection::vec(proptest::option::of((1u32.., any::<bool>())), 2),
     ) {
         let key = |i: usize| keys.get(i).copied().flatten().map(|(sym, shift)| Hotkey { sym, shift });
@@ -180,6 +197,7 @@ proptest! {
                 return_key: key(0),
                 lock_key: key(1),
             },
+            image_viewer: viewer,
         };
         prop_assert_eq!(parse(&render(&c)), Ok(c.clone()));
     }

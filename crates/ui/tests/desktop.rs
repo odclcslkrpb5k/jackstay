@@ -213,7 +213,7 @@ fn fields_show_sizes_in_mib_and_keep_exact_bytes_unless_changed() {
     assert_eq!(form::fields(&top).size_mib, RANGES.size_mib.1);
     assert_eq!(form::config(&form::fields(&top), &top), Ok(top.clone()));
     // At least the lowest a field allows, even for a size of a few bytes.
-    let tiny = Config { per_target: 1, per_entry: 1, ..d };
+    let tiny = Config { per_target: 1, per_entry: 1, ..d.clone() };
     assert_eq!(form::fields(&tiny).target_mib, 1);
     assert_eq!(form::config(&form::fields(&tiny), &tiny), Ok(tiny.clone()));
     // Settings the window does not show are kept as the file has them.
@@ -223,10 +223,11 @@ fn fields_show_sizes_in_mib_and_keep_exact_bytes_unless_changed() {
         right: Some("xiphos".into()),
         ..jackstayd::config::Input::default()
     };
-    let linked = Config { link_port: 30000, input, ..d };
+    let linked = Config { link_port: 30000, input, image_viewer: "feh -".into(), ..d };
     let changed = Fields { entries: 9, ..form::fields(&linked) };
     let saved = form::config(&changed, &linked).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!((saved.link_port, saved.input), (30000, linked.input));
+    assert_eq!(saved.image_viewer, "feh -");
 }
 
 #[test]

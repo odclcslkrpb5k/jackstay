@@ -8,4 +8,5 @@ pub mod model;
 pub mod popup;
 pub mod settings;
 pub mod tray;
+pub mod viewer;
 pub mod worker;

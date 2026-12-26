@@ -167,7 +167,7 @@ Each is its own commit, gated, shipped on the owner's word.
        list 420 tall whatever it holds; the keyboard and pointer taken, tried again while the
        hotkey's own grab lasts; typing filters; Up, Down, Page Up and Page Down, Enter, Esc,
        Ctrl+P, Ctrl+D; Alt+C and Alt+H (`letter`); a click on a row chooses, a click outside
-       closes; the current entry bold; thumbnails left of the title (`ListRow::picture`, from the
+       closes; Shift with a click or Enter also opens an image (added 2026-12-25); the current entry bold; thumbnails left of the title (`ListRow::picture`, from the
        daemon's RGBA); the two-press Clear history; open and empty, saying why, without the daemon;
      - the tray: a click opens the popup at the pointer; the menu's items as today; the icon from
        `data/icons`. XEMBED instead of today's StatusNotifierItem, so the menu is drawn by the

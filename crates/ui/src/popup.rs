@@ -2,7 +2,7 @@
 //! newest first, with a search field. It takes the keyboard and pointer itself, since a popup
 //! window gets no focus from the window manager.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
@@ -27,7 +27,7 @@ pub const TITLE: &str = "Jackstay history";
 /// The tray's confirmation dialog's title, which also names it to tests.
 pub const CLEAR_HISTORY_TITLE: &str = "Clear history";
 
-const HINT: &str = "Enter: paste   Ctrl+P: pin   Ctrl+D: delete   Esc: close";
+const HINT: &str = "Enter: paste   Shift+Enter: view   Ctrl+P: pin   Ctrl+D: delete   Esc: close";
 
 /// How long before a thumbnail still being made is asked for again, while the popup is open: this
 /// times the tries so far, at most [`THUMBNAIL_MAX_WAIT`]; and the most tries per opening.
@@ -64,6 +64,8 @@ struct State {
     open: bool,
     /// Clear history pressed once, waiting for the second press.
     confirm_clear: bool,
+    /// Why the image viewer did not start, said until the popup closes.
+    viewer_problem: Option<String>,
     /// Thumbnails of the listed entries with images, by id.
     thumbnails: HashMap<u64, Known>,
     /// The rows shown now that hold an image, by id.
@@ -106,6 +108,9 @@ impl Popup {
         let status = gtk::Label::new(None);
         status.set_xalign(0.0);
         status.set_line_wrap(true);
+        // Wrapped within the popup's width, so its height is known when it is placed.
+        status.set_max_width_chars(60);
+        status.set_line_wrap_mode(gtk::pango::WrapMode::WordChar);
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let clear = gtk::Button::with_mnemonic("_Clear clipboard");
         let clear_history = gtk::Button::with_mnemonic("Clear _history");
@@ -137,7 +142,17 @@ impl Popup {
         // pressed sooner would paste from the list before it was filtered.
         popup.search.connect_changed(move |_| p.refill());
         let p = Rc::clone(&popup);
-        popup.list.connect_row_activated(move |_, row| p.choose(usize::try_from(row.index()).ok()));
+        // Shift as the button went down: a row is activated as it comes up, and Shift let go just
+        // before that still counts.
+        let shift = Rc::new(Cell::new(false));
+        let pressed = Rc::clone(&shift);
+        popup.list.connect_button_press_event(move |_, event| {
+            pressed.set(event.state().contains(gdk::ModifierType::SHIFT_MASK));
+            glib::Propagation::Proceed
+        });
+        popup.list.connect_row_activated(move |_, row| {
+            p.choose(usize::try_from(row.index()).ok(), shift.take());
+        });
         let p = Rc::clone(&popup);
         clear.connect_clicked(move |_| p.clear());
         let p = Rc::clone(&popup);
@@ -178,7 +193,8 @@ impl Popup {
                     s.total = total;
                 }
                 self.ask_thumbnails();
-                self.status.set_text("");
+                let problem = self.state.borrow().viewer_problem.clone();
+                self.status.set_text(&problem.unwrap_or_default());
                 let show = std::mem::take(&mut self.state.borrow_mut().pending);
                 if show {
                     self.open();
@@ -329,6 +345,7 @@ impl Popup {
         if !std::mem::replace(&mut self.state.borrow_mut().open, false) {
             return;
         }
+        self.state.borrow_mut().viewer_problem = None;
         if let Some(seat) = self.window.window().and_then(|w| w.display().default_seat()) {
             seat.ungrab();
         }
@@ -410,12 +427,26 @@ impl Popup {
         row.and_then(|r| s.shown.get(r)).and_then(|&i| s.entries.get(i)).cloned()
     }
 
-    /// Puts the entry at `row` on the clipboard, and closes.
-    fn choose(&self, row: Option<usize>) {
+    /// Puts the entry at `row` on the clipboard, and closes; with `open`, an image is then opened
+    /// in the viewer.
+    fn choose(&self, row: Option<usize>, open: bool) {
         if let Some(entry) = self.entry_at(row) {
-            self.send(Job::Select(entry.id));
+            let view = open && model::has_image(&entry);
+            self.send(if view { Job::View(entry.id) } else { Job::Select(entry.id) });
             self.close();
         }
+    }
+
+    /// The image viewer did not start: opens the popup again to say why, once listed again, since
+    /// the image is now the current entry.
+    pub fn viewer_failed(&self, why: &str) {
+        {
+            let mut s = self.state.borrow_mut();
+            s.viewer_problem =
+                Some(format!("The image is on the clipboard, but did not open: {why}"));
+            s.pending = !s.open;
+        }
+        self.send(Job::List);
     }
 
     /// Clears the clipboard, and closes the popup if it is open.
@@ -469,6 +500,7 @@ impl Popup {
 
     fn key(&self, key: &gdk::EventKey) -> glib::Propagation {
         let ctrl = key.state().contains(gdk::ModifierType::CONTROL_MASK);
+        let shift = key.state().contains(gdk::ModifierType::SHIFT_MASK);
         // The buttons' mnemonics, which GTK does not activate in a popup window.
         let alt = key.state().contains(gdk::ModifierType::MOD1_MASK);
         let len = self.state.borrow().shown.len();
@@ -488,7 +520,7 @@ impl Popup {
             k::Up => move_by(-1),
             k::Page_Down => move_by(10),
             k::Page_Up => move_by(-10),
-            k::Return | k::KP_Enter => self.choose(self.selected()),
+            k::Return | k::KP_Enter => self.choose(self.selected(), shift),
             k::d | k::D if ctrl => {
                 if let Some(entry) = self.entry_at(self.selected()) {
                     self.send(Job::Delete(entry.id));

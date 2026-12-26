@@ -18,6 +18,8 @@ const TIMEOUT: Duration = Duration::from_secs(3);
 pub enum Job {
     List,
     Select(u64),
+    /// As `Select`; once done, the image viewer is started (docs/ui.md, "Opening an image").
+    View(u64),
     Delete(u64),
     Pin(u64, bool),
     Clear,
@@ -39,7 +41,7 @@ impl Job {
     fn request(self) -> Request {
         match self {
             Job::List => Request::Entries { offset: 0, limit: SHOWN },
-            Job::Select(id) => Request::Select { id },
+            Job::Select(id) | Job::View(id) => Request::Select { id },
             Job::Delete(id) => Request::Delete { id },
             Job::Pin(id, pinned) => Request::Pin { id, pinned },
             Job::Clear => Request::Clear,

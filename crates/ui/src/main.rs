@@ -13,7 +13,8 @@ use jackstay_ui::listen::{self, ListenError};
 use jackstay_ui::popup::Popup;
 use jackstay_ui::settings::{self, Settings};
 use jackstay_ui::tray::{self, Action};
-use jackstay_ui::worker;
+use jackstay_ui::viewer;
+use jackstay_ui::worker::{self, Done, Job};
 use jackstayd::ui_socket::Ask;
 
 /// Exit statuses, as the daemon's: 2 bad setup, 3 another UI running, 5 no display.
@@ -76,6 +77,21 @@ fn places() -> Result<Places, String> {
         .ok_or_else(|| "neither XDG_CONFIG_HOME nor HOME is set".to_owned())
 }
 
+/// Starts the image viewer, on a thread of its own that lasts as long as the viewer does; the
+/// popup says why if it did not start.
+fn view(places: &Places) {
+    let config = places.config.clone();
+    let started = std::thread::Builder::new().name("viewer".to_owned()).spawn(move || {
+        if let Err(why) = viewer::command(&config).and_then(|c| viewer::run(&c)) {
+            on_popup(move |p| p.viewer_failed(&why));
+        }
+    });
+    if let Err(e) = started {
+        let why = e.to_string();
+        on_popup(move |p| p.viewer_failed(&why));
+    }
+}
+
 fn main() {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     if args == ["--version"] {
@@ -104,8 +120,21 @@ fn main() {
             std::process::exit(BAD_SETUP);
         }
     };
-    let jobs = match worker::spawn(runtime.join("control"), |done| on_popup(move |p| p.done(done)))
-    {
+    let places = match places() {
+        Ok(p) => p,
+        Err(why) => {
+            log(&why);
+            std::process::exit(BAD_SETUP);
+        }
+    };
+    let viewer_places = places.clone();
+    let jobs = match worker::spawn(runtime.join("control"), move |done| {
+        // Only now is the entry on the clipboard, where the viewer looks for it.
+        if matches!(done, Done::Did(Job::View(_))) {
+            view(&viewer_places);
+        }
+        on_popup(move |p| p.done(done));
+    }) {
         Ok(j) => j,
         Err(e) => {
             log(&format!("worker: {e}"));
@@ -120,13 +149,6 @@ fn main() {
                 std::process::exit(BAD_SETUP);
             }
         };
-    let places = match places() {
-        Ok(p) => p,
-        Err(why) => {
-            log(&why);
-            std::process::exit(BAD_SETUP);
-        }
-    };
     let tasks = match settings::spawn(places.clone(), |f| on_settings(move |s| s.finished(f))) {
         Ok(t) => t,
         Err(e) => {

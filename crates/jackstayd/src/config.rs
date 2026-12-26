@@ -25,6 +25,9 @@ pub struct Config {
     pub link_port: u16,
     /// Input sharing (docs/input.md).
     pub input: Input,
+    /// The shell command that shows the clipboard's image, for the popup's Shift+click. The
+    /// desktop side's, kept here so one parser knows every key.
+    pub image_viewer: String,
 }
 
 /// `[input]`: whether this machine's keyboard and mouse lead, the peer beyond each side, and the
@@ -151,6 +154,7 @@ impl Default for Config {
             link_enabled: true,
             link_port: jackstay_net::DEFAULT_PORT,
             input: Input::default(),
+            image_viewer: "cartouche --from-clipboard".to_owned(),
         }
     }
 }
@@ -192,6 +196,18 @@ pub const MIN_LINK_PORT: u64 = 1024;
 pub const MAX_LINK_PORT: u64 = 65534;
 /// The largest `capture.per_entry`.
 pub const MAX_PER_ENTRY: u64 = MAX_PER_TARGET << 2;
+
+/// The longest `popup.image_viewer`, in bytes.
+pub const MAX_COMMAND: usize = 4096;
+
+/// A shell command: not blank, and without the NUL no argument can hold.
+fn shell_command(value: &toml::Value, key: &str) -> Result<String, ConfigError> {
+    value
+        .as_str()
+        .filter(|s| !s.trim().is_empty() && s.len() <= MAX_COMMAND && !s.contains('\0'))
+        .map(str::to_owned)
+        .ok_or_else(|| ConfigError::BadValue(key.to_owned()))
+}
 
 /// A neighbour: a peer's name or fingerprint, as long as a name may be.
 fn neighbour(value: &toml::Value, key: &str) -> Result<Option<String>, ConfigError> {
@@ -263,6 +279,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
                 ("input", "bottom") => config.input.bottom = neighbour(value, &name)?,
                 ("input", "return_key") => config.input.return_key = hotkey(value, &name)?,
                 ("input", "lock_key") => config.input.lock_key = hotkey(value, &name)?,
+                ("popup", "image_viewer") => config.image_viewer = shell_command(value, &name)?,
                 _ => return Err(ConfigError::UnknownKey(name)),
             }
         }
@@ -330,7 +347,13 @@ pub fn render(config: &Config) -> String {
             basic_string(&hotkey_text(default.input.lock_key)),
         ),
     ];
-    let keys: Vec<_> = keys.into_iter().chain(link).chain(input).collect();
+    let popup = [(
+        "popup",
+        "image_viewer",
+        basic_string(&config.image_viewer),
+        basic_string(&default.image_viewer),
+    )];
+    let keys: Vec<_> = keys.into_iter().chain(link).chain(input).chain(popup).collect();
     let mut text = String::from(
         "# Written by Jackstay's settings window; a key left out has its default (docs/daemon.md).\n",
     );

@@ -345,16 +345,21 @@ fn image_entry(id: u64) -> Summary {
     }
 }
 
-/// How many pixels on the screen are exactly `colour`.
-fn on_screen(x: &Xvfb, colour: [u8; 4]) -> usize {
+/// The screen's pixels, row by row: blue, green, red.
+fn pixels(x: &Xvfb) -> Vec<[u8; 3]> {
     use x11rb::connection::Connection as _;
     use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat};
     let (conn, screen) = ok(x11rb::rust_connection::RustConnection::connect(Some(&x.display)));
     let root = conn.setup().roots[screen].root;
     let image = ok(ok(conn.get_image(ImageFormat::Z_PIXMAP, root, 0, 0, 1024, 768, !0)).reply());
     // Depth 24 at 32 bits a pixel, least significant byte first: blue, green, red, unused.
+    image.data.as_chunks::<4>().0.iter().map(|p| [p[0], p[1], p[2]]).collect()
+}
+
+/// How many pixels on the screen are exactly `colour`.
+fn on_screen(x: &Xvfb, colour: [u8; 4]) -> usize {
     let want = [colour[2], colour[1], colour[0]];
-    image.data.as_chunks::<4>().0.iter().filter(|p| p[..3] == want).count()
+    pixels(x).iter().filter(|p| **p == want).count()
 }
 
 #[test]
@@ -426,4 +431,161 @@ fn listing_again_does_not_ask_more_often() {
     // Closed: no longer asked.
     std::thread::sleep(Duration::from_millis(1500));
     assert!(daemon.thumbnails_asked().len() <= asked + 1);
+}
+
+/// A UI whose `systemd-run` is a stand-in running `body`, with the configuration `config`; and
+/// the directory the stand-in's files are in.
+fn with_viewer(name: &str, body: &str, config: Option<&str>) -> (Ui, PathBuf) {
+    let root = runtime(&format!("{name}-viewer"));
+    stand_in(&root.join("systemd-run"), &body.replace("ROOT", &root.display().to_string()));
+    ok(std::fs::create_dir(root.join("jackstay")));
+    if let Some(text) = config {
+        ok(std::fs::write(root.join("jackstay/config.toml"), text));
+    }
+    let path = format!("{}:{}", root.display(), std::env::var("PATH").unwrap_or_default());
+    let ui = start_with(name, |c| {
+        c.env("PATH", &path).env("XDG_CONFIG_HOME", &root);
+    });
+    (ui, root)
+}
+
+/// Records its arguments, one a line, whole before the file has its name.
+const RECORDS: &str = "printf '%s\\n' \"$@\" >'ROOT/new'; mv 'ROOT/new' 'ROOT/ran'\n";
+
+fn ran(root: &Path) -> Option<String> {
+    std::fs::read_to_string(root.join("ran")).ok()
+}
+
+/// Clicks the image row whose thumbnail is red, holding Shift only as the button goes down.
+fn shift_click_red(ui: &Ui) {
+    eventually("the thumbnail", || on_screen(&ui.x, RED) == 40 * 20);
+    let (x, y) = first_on_screen(&ui.x, RED);
+    ui.x.xdotool(&["mousemove", &(x + 5).to_string(), &(y + 5).to_string()]);
+    ui.x.xdotool(&["keydown", "shift", "mousedown", "1", "keyup", "shift", "mouseup", "1"]);
+}
+
+fn first_on_screen(x: &Xvfb, colour: [u8; 4]) -> (usize, usize) {
+    let at = pixels(x).iter().position(|p| *p == [colour[2], colour[1], colour[0]]);
+    let at = at.unwrap_or_else(|| panic!("no such pixel"));
+    (at % 1024, at / 1024)
+}
+
+fn images(ui: &Ui, select: Response) -> Daemon {
+    let entries = vec![entry(14, "some text", true), image_entry(13)];
+    let daemon = Daemon::answering(&ui.runtime, entries, select);
+    daemon.thumbnail(13, vec![Some(solid(40, 20, RED, 10))]);
+    daemon
+}
+
+#[test]
+fn shift_click_on_an_image_puts_it_on_the_clipboard_and_opens_it() {
+    let (ui, root) = with_viewer("view", RECORDS, None);
+    let daemon = images(&ui, Response::Ok);
+    ui.popup();
+    shift_click_red(&ui);
+    ui.closed();
+    eventually("the viewer", || ran(&root).is_some());
+    assert_eq!(daemon.changes(), [Request::Select { id: 13 }]);
+    let args = ran(&root).unwrap_or_default();
+    // Outside the UI's own service, which would end it when it stops.
+    assert!(args.starts_with("--user\n"), "{args}");
+    assert!(args.ends_with("--\n/bin/sh\n-c\ncartouche --from-clipboard\n"), "{args}");
+    // Its own exit is its own affair: the popup stays closed.
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!ui.visible());
+    // That Shift is not remembered: Space on the row, reached with Tab, only chooses.
+    ok(std::fs::remove_file(root.join("ran")));
+    ui.popup();
+    ui.keys(&["Down", "Tab", "space"]);
+    ui.closed();
+    eventually("chosen", || daemon.changes().len() == 2);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(ran(&root), None);
+    assert_eq!(daemon.changes(), [Request::Select { id: 13 }, Request::Select { id: 13 }]);
+}
+
+#[test]
+fn shift_enter_opens_the_image_in_the_configured_viewer() {
+    let config = "[popup]\nimage_viewer = \"feh $HOME 'a b'\"\n";
+    let (ui, root) = with_viewer("view-key", RECORDS, Some(config));
+    let daemon = images(&ui, Response::Ok);
+    ui.popup();
+    ui.keys(&["Down", "shift+Return"]);
+    ui.closed();
+    eventually("the viewer", || ran(&root).is_some());
+    assert!(ran(&root).unwrap_or_default().ends_with("\n-c\nfeh $HOME 'a b'\n"));
+    assert_eq!(daemon.changes(), [Request::Select { id: 13 }]);
+}
+
+/// Without Shift, or on an entry that is not an image, choosing is all that happens.
+#[test]
+fn only_shift_on_an_image_opens_the_viewer() {
+    let (ui, root) = with_viewer("view-not", RECORDS, None);
+    let daemon = images(&ui, Response::Ok);
+    ui.popup();
+    ui.keys(&["shift+Return"]);
+    ui.closed();
+    ui.popup();
+    eventually("the thumbnail", || on_screen(&ui.x, RED) == 40 * 20);
+    let (x, y) = first_on_screen(&ui.x, RED);
+    let (x, y) = ((x + 5).to_string(), (y + 5).to_string());
+    ui.x.xdotool(&["mousemove", &x, &y, "click", "1"]);
+    ui.closed();
+    eventually("both chosen", || daemon.changes().len() == 2);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(daemon.changes(), [Request::Select { id: 14 }, Request::Select { id: 13 }]);
+    assert_eq!(ran(&root), None);
+}
+
+/// The clipboard does not hold the image, so a viewer would show something else.
+#[test]
+fn a_refused_paste_opens_no_viewer() {
+    let (ui, root) = with_viewer("view-refused", RECORDS, None);
+    let refused = Response::Error(jackstay_proto::control::Error::ClaimFailed);
+    let daemon = images(&ui, refused);
+    ui.popup();
+    ui.keys(&["Down", "shift+Return"]);
+    eventually("the paste asked", || !daemon.changes().is_empty());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(ui.visible(), "opened again to say why");
+    assert_eq!(ran(&root), None);
+}
+
+/// Opened again to say why: no such program, no user manager, or a configuration refused.
+#[test]
+fn a_viewer_that_does_not_start_reopens_the_popup() {
+    let refused = "[popup]\nimage_viewer = 5\n";
+    for (name, body, config) in [
+        ("view-missing", "exit 127\n", None),
+        ("view-no-bus", "echo 'Failed to connect to bus' >&2; exit 1\n", None),
+        ("view-config", RECORDS, Some(refused)),
+    ] {
+        let (ui, root) = with_viewer(name, body, config);
+        let daemon = images(&ui, Response::Ok);
+        ui.popup();
+        ui.keys(&["Down", "shift+Return"]);
+        // Listed again: the image is the current entry now.
+        eventually("the list asked again", || daemon.lists() == 2);
+        eventually("the popup to open again", || ui.visible());
+        // Shown again, not merely still shown: it can be dismissed once and for all.
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(ui.visible(), "{name}");
+        ui.keys(&["Escape"]);
+        ui.closed();
+        assert_eq!(ran(&root), None, "{name}");
+    }
+}
+
+/// A viewer that started and then failed has said so in its own window.
+#[test]
+fn a_viewer_that_fails_later_does_not_reopen_the_popup() {
+    let body = format!("{RECORDS}exit 1\n");
+    let (ui, root) = with_viewer("view-fails", &body, None);
+    let _daemon = images(&ui, Response::Ok);
+    ui.popup();
+    ui.keys(&["Down", "shift+Return"]);
+    ui.closed();
+    eventually("the viewer", || ran(&root).is_some());
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!ui.visible());
 }

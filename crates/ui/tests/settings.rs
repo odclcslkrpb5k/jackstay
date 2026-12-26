@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use jackstayd::ui_socket::{self, Ask};
-use support::{Ui, eventually, ok, start_with};
+use support::{Ui, eventually, ok, stand_in, start_with};
 
 const HEADER: &str =
     "# Written by Jackstay's settings window; a key left out has its default (docs/daemon.md).\n";
@@ -23,13 +23,6 @@ struct Desk {
 fn popup_command() -> String {
     let bin = Path::new(env!("CARGO_BIN_EXE_jackstay-ui")).parent().unwrap_or(Path::new("/"));
     format!("{} popup", bin.join("jackstay").display())
-}
-
-/// A program at `path` that runs the bash commands `body` (tests/stand-in says how, and why).
-fn stand_in(path: &Path, body: &str) {
-    ok(std::fs::write(format!("{}.sh", path.display()), body));
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/stand-in");
-    ok(std::os::unix::fs::symlink(script, path));
 }
 
 /// A UI whose configuration lives under a directory of its own; `shortcuts` are Xfce's to begin

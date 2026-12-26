@@ -87,7 +87,8 @@ jackstay delete ID
 jackstay clear           # clear the clipboard and delete what was on it, unless pinned
 jackstay clear-history   # delete every unpinned entry and clear the clipboard
 jackstay status          # the history, the link, input and clipboard sharing
-jackstay popup           # the history at the pointer: type to search, Enter to paste
+jackstay popup           # the history at the pointer: type to search, Enter to paste,
+                         # Shift+click to open an image in Cartouche (docs/ui.md: another viewer)
 jackstay settings        # limits, the popup's hotkey, starting at login (also in the tray's menu)
 jackstay pair HOST       # pair with another machine (run it there too, naming this one)
 jackstay peers           # paired machines and the link's state; jackstay unpair NAME to forget one
