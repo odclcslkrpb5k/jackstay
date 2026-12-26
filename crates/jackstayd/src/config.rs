@@ -1,10 +1,15 @@
 //! `~/.config/jackstay/config.toml` (docs/daemon.md, "Configuration"): every key optional, every
-//! value checked, an unknown key refused, so a typo never silently means a default.
+//! value checked, an unknown key refused, so a typo never silently means a default: a refused file
+//! means the defaults for everything, and [`read`] says why.
 
 use std::fmt::Write as _;
+use std::io;
 use std::num::NonZeroUsize;
+use std::path::Path;
 
 pub use jackstay_input::Hotkey;
+use jackstay_proto::control::printable;
+use jackstay_toml::Value;
 
 /// The daemon's settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,7 +104,7 @@ const KEY_NAMES: [(&str, u32); 30] = [
 ];
 
 /// A hotkey as written: `none`, or a key name or `0x` keysym, after `Shift+` for one with Shift.
-fn hotkey(value: &toml::Value, key: &str) -> Result<Option<Hotkey>, ConfigError> {
+fn hotkey(value: &Value, key: &str) -> Result<Option<Hotkey>, ConfigError> {
     let bad = || ConfigError::BadValue(key.to_owned());
     let text = value.as_str().ok_or_else(bad)?;
     if text == "none" {
@@ -162,8 +167,8 @@ impl Default for Config {
 /// Why the configuration is refused; names the key, never echoes the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
-    /// Not valid TOML.
-    Syntax,
+    /// Not TOML, or a kind of value no key takes; says where.
+    Syntax(jackstay_toml::Error),
     UnknownKey(String),
     /// The value is not a whole number in the key's range.
     BadValue(String),
@@ -172,7 +177,7 @@ pub enum ConfigError {
 impl std::fmt::Display for ConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ConfigError::Syntax => write!(f, "the configuration is not valid TOML"),
+            ConfigError::Syntax(e) => write!(f, "{e}"),
             ConfigError::UnknownKey(k) => write!(f, "unknown configuration key {k}"),
             ConfigError::BadValue(k) => write!(f, "bad value for {k}"),
         }
@@ -201,7 +206,7 @@ pub const MAX_PER_ENTRY: u64 = MAX_PER_TARGET << 2;
 pub const MAX_COMMAND: usize = 4096;
 
 /// A shell command: not blank, and without the NUL no argument can hold.
-fn shell_command(value: &toml::Value, key: &str) -> Result<String, ConfigError> {
+fn shell_command(value: &Value, key: &str) -> Result<String, ConfigError> {
     value
         .as_str()
         .filter(|s| !s.trim().is_empty() && s.len() <= MAX_COMMAND && !s.contains('\0'))
@@ -210,7 +215,7 @@ fn shell_command(value: &toml::Value, key: &str) -> Result<String, ConfigError> 
 }
 
 /// A neighbour: a peer's name or fingerprint, as long as a name may be.
-fn neighbour(value: &toml::Value, key: &str) -> Result<Option<String>, ConfigError> {
+fn neighbour(value: &Value, key: &str) -> Result<Option<String>, ConfigError> {
     value
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= jackstay_proto::link::MAX_NAME_LEN)
@@ -218,7 +223,7 @@ fn neighbour(value: &toml::Value, key: &str) -> Result<Option<String>, ConfigErr
         .ok_or_else(|| ConfigError::BadValue(key.to_owned()))
 }
 
-fn number(value: &toml::Value, key: &str, min: u64, max: u64) -> Result<u64, ConfigError> {
+fn number(value: &Value, key: &str, min: u64, max: u64) -> Result<u64, ConfigError> {
     value
         .as_integer()
         .and_then(|n| u64::try_from(n).ok())
@@ -226,20 +231,39 @@ fn number(value: &toml::Value, key: &str, min: u64, max: u64) -> Result<u64, Con
         .ok_or_else(|| ConfigError::BadValue(key.to_owned()))
 }
 
+/// The most characters of [`read`]'s reason: a refused key may be as long as the file.
+const REASON_CHARS: usize = 200;
+
+/// The configuration in the file at `path`: the defaults if there is none, and the defaults with
+/// why, on one line, if it cannot be used.
+#[must_use]
+pub fn read(path: &Path) -> (Config, Option<String>) {
+    let why = match std::fs::read_to_string(path) {
+        Ok(text) => match parse(&text) {
+            Ok(config) => return (config, None),
+            Err(e) => e.to_string(),
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return (Config::default(), None),
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => "not UTF-8 text".to_owned(),
+        Err(e) => format!("unreadable: {}", e.kind()),
+    };
+    (Config::default(), Some(printable(&why).chars().take(REASON_CHARS).collect()))
+}
+
 /// Parses the file's text.
 ///
 /// # Errors
 /// A [`ConfigError`] naming the first key that is unknown or out of range.
 pub fn parse(text: &str) -> Result<Config, ConfigError> {
-    let table: toml::Table = text.parse().map_err(|_| ConfigError::Syntax)?;
+    let table = jackstay_toml::parse(text).map_err(ConfigError::Syntax)?;
     let mut config = Config::default();
-    for (section, value) in &table {
+    for (section, value) in table.iter() {
         let Some(keys) = value.as_table() else {
-            return Err(ConfigError::UnknownKey(section.clone()));
+            return Err(ConfigError::UnknownKey(section.to_owned()));
         };
-        for (key, value) in keys {
+        for (key, value) in keys.iter() {
             let name = format!("{section}.{key}");
-            match (section.as_str(), key.as_str()) {
+            match (section, key) {
                 ("history", "max_entries") => {
                     let n = number(value, &name, 1, MAX_ENTRIES)?;
                     config.max_entries = usize::try_from(n)

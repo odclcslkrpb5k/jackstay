@@ -1,0 +1,14 @@
+# Every key.
+[linkhistory]
+max_entries = 1_0-0
+max_bytas = 0x43333333333333333333333333333333333333333000_0000
+max_pinned = 0b11
+
+[captuxe]
+prt = 24810
+
+[input]
+primary =""
+bottom = '''
+d'''
+return_key = "n \"x\""

@@ -1,0 +1,4 @@
+# Every key.
+t = "caf\u00E9"
+rig= """pinned =f\u00E9"
+

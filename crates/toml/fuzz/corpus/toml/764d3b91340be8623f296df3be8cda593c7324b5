@@ -1,0 +1,6 @@
+#  2e51_000
+max_bytes = 0x4000_00728
+
+[link]
+enabled = false
+viewr = "feh \\ \"x\""

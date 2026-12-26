@@ -1,0 +1,2 @@
+history.max_entries = 7 # dotted
+capture . "per_target" = 0b1010

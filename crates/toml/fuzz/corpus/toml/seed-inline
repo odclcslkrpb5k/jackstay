@@ -1,0 +1,2 @@
+input = { primary = true, left = "\u00e9\t\x41", }
+history = {}

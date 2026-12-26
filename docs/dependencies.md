@@ -8,7 +8,7 @@ and `Cargo.lock` is committed; builds run `--locked`.
 | `libfuzzer-sys` | 0.4.13 | the fuzz crates only (`crates/*/fuzz`) | libFuzzer for cargo-fuzz (TS-16); its bundled libFuzzer is NCSA, allowed for this crate alone in `deny.toml` | `afl` (needs an instrumenting toolchain outside cargo); `honggfuzz` (less maintained bindings) |
 | `x11rb` | 0.14.0 | `jackstay-x11-clip`; `jackstay-x11-input`; `jackstayd` (tests: who owns a selection; the input tests' mouse and keyboard, feature `xtest`; the cursor shown, `xfixes`; the screen saver's state, `screensaver`); `jackstay-ui` (tests: the screen's pixels) | The X protocol in pure Rust (`RustConnection`, no libxcb): the clipboard path has no C (plan §4.3). Features `xfixes` and `res` (X-Resource, for an owner's process), and for input `xinput`, `xtest`, `randr`, `xkb` and `dpms` (to wake a secondary's displays): code generated into the same crate, no new ones | `xcb` crate (FFI to libxcb); `x11` (Xlib FFI) |
 | `rustix` | 1.1.6 | `jackstay-x11-clip`, `jackstayd`, `jackstay-thumbnail`, `jackstay-net` | `poll` for the daemon's loop, `flock` for the instance lock, `SO_PEERCRED` on the control socket, `O_NOFOLLOW`, `getuid`, `memfd_create` for an image handed to the thumbnail helper, and the helper's confinement (`setrlimit`, `no_new_privs`, not dumpable; feature `thread`), and the link's boot and monotonic clocks, whose drift shows a resume from suspend (feature `time`); already in the tree through `x11rb`, at the same version. 1.1.6 for RUSTSEC-2026-0486 (2026-11-12: unsound xattr functions, which nothing here calls) | `libc` (unsafe FFI in our code); `mio` (more than a poll) |
-| `toml` | 1.1.8 | `jackstayd` | Reads `config.toml` into a table; features `std`, `parse`, `serde` (for `serde_core`'s traits, no derive macros); brings `toml_parser`, `winnow`, `toml_datetime`, `serde_spanned`, `serde_core` | `serde` with derive (proc macros in the build for five keys); a hand-written parser (a second TOML dialect for users to learn) |
+| `toml` | 1.1.8 | tests only (`jackstay-toml`) | What our `config.toml` parser is checked against, both ways: what ours reads, `toml` reads the same, and what `toml` refuses, ours refuses (docs/family.md, slice 3). Features `std`, `parse`, `serde`. Also in the build graph through `system-deps`, under `gtk` | the TOML project's test suite alone (fixed cases; the fuzz target compares any input) |
 | `quinn` | 0.11.12 | `jackstay-net` | QUIC for the link (plan §4.3, docs/link.md): one UDP port, a stream per purpose with priorities, keep-alive and idle timeout, stateless reset, address validation (`retry`). Features `runtime-tokio` and `rustls-ring` only. With `quinn-udp`, `bytes`, `slab`, `lru-slab`, `rustc-hash`, `tinyvec`, `thiserror`, `tracing`, `rand` and its parts, `getrandom` | TCP with TLS (one stream: a clipboard transfer would hold up keypresses); `s2n-quic` (aws-lc, larger); `quiche` (C++ BoringSSL) |
 | `quinn-proto` | 0.11.19 | `jackstay-net` | quinn's protocol core, named directly for `HashedConnectionIdGenerator::from_key`: connection IDs derived from the identity, so a restarted daemon recognises and resets its old sessions; already in the graph through `quinn` | quinn's random default (a restarted peer waits out the idle timeout) |
 | `rustls` | 0.23.46 | `jackstay-net` | TLS 1.3 for QUIC, with RFC 7250 raw public keys on both ends and a verifier of our own (measured in `spikes/link-probe`). Features `ring`, `std`; no TLS 1.2, no aws-lc. Brings `rustls-pki-types`, `rustls-webpki` (ISC), `untrusted` (ISC), `subtle` (BSD-3-Clause), `zeroize`, `once_cell` | OpenSSL bindings (C, and no raw public keys in the Rust bindings); aws-lc-rs as provider (a CMake build of a large C library) |
@@ -131,7 +131,6 @@ bring in, without the review, since nothing shipped links them.
 | `rustls-webpki` | 0.103.16 | 0 | — | — | — |
 | `seccompiler` | 0.5.0 | 4 | — | — | The `seccomp` system call that installs the thumbnail helper's filter (2 sites), and 2 in its condition encoding. Stays with the helper until it links no third-party code (docs/family.md). |
 | `semver` | 1.0.28 | 47 | — | — | A packed identifier representation with raw pointers. Build time, through rustc_version (gtk-rs's build scripts). |
-| `serde_core` | 1.0.230 | 2 | build script | — | 2 sites; its build script probes rustc's version. toml's traits. |
 | `serde_spanned` | 1.1.2 | 0 | — | — | — |
 | `shlex` | 2.0.1 | 6 | — | — | Unchecked UTF-8 in its quoting. Build time, through cc. |
 | `signal-hook` | 0.4.5 | 43 | build script | builds C or assembly | Registers SIGTERM and SIGINT and writes to a pipe from the handler (`low_level/pipe.rs`). Its build script compiles `extract.c` only with the feature `extended-siginfo-raw`, which is off (it has no features on); the C file is otherwise unused. Stays: rustix 1.1.6 has no safe path to signals (docs/family.md). |
@@ -151,13 +150,13 @@ bring in, without the review, since nothing shipped links them.
 | `toml` | 1.1.8+spec-1.1.0 | 0 | — | — | — |
 | `toml_datetime` | 1.1.2+spec-1.1.0 | 0 | — | — | — |
 | `toml_edit` | 0.25.17+spec-1.1.0 | 0 | — | — | — |
-| `toml_parser` | 1.1.5+spec-1.1.0 | 51 | — | — | Unchecked string slicing in its lexer and decoder, at boundaries it checked first. Reads config.toml; slice 3 replaces it at run time. |
+| `toml_parser` | 1.1.5+spec-1.1.0 | 51 | — | — | Unchecked string slicing in its lexer and decoder, at boundaries it checked first. Reads crates' own manifests in GTK's build scripts; no user's file since docs/family.md slice 3. |
 | `tracing` | 0.1.44 | 7 | — | — | Dispatcher plumbing for quinn's log events; Jackstay installs no subscriber, so they go nowhere. The link. |
 | `tracing-core` | 0.1.36 | 28 | — | — | Global dispatcher and spin locks behind `tracing`. The link. |
 | `unicode-ident` | 1.0.27 | 2 | — | — | 2 sites of unchecked table indexing. Build time, through proc-macro2. |
 | `untrusted` | 0.9.0 | 0 | — | — | — |
 | `version-compare` | 0.2.1 | 0 | — | — | — |
-| `winnow` | 1.0.4 | 44 | — | — | Unchecked slicing in its stream implementations, for toml_parser. Slice 3. |
+| `winnow` | 1.0.4 | 44 | — | — | Unchecked slicing in its stream implementations, for toml_parser, in build scripts only. |
 | `x11rb` | 0.14.0 | 66 | — | — | Its sites are the libxcb binding (`xcb_ffi`), compiled only with `allow-unsafe-code`, which is off: Jackstay uses `RustConnection`, safe, over rustix's socket. Kept by the family. |
 | `x11rb-protocol` | 0.14.0 | 0 | — | — | — |
 | `zeroize` | 1.9.1 | 17 | — | — | Volatile writes and a compiler fence that wipe secrets (rustls's keys); x86 intrinsics. The link. |
@@ -169,7 +168,7 @@ bring in, without the review, since nothing shipped links them.
 | Crate | Version | Where |
 |---|---|---|
 | `adler2` | 2.0.1 | tests |
-| `arbitrary` | 1.5.0 | fuzz (proto), fuzz (store), fuzz (thumbnail) |
+| `arbitrary` | 1.5.0 | fuzz (proto), fuzz (store), fuzz (thumbnail), fuzz (toml) |
 | `block-buffer` | 0.12.1 | tests |
 | `bytemuck` | 1.25.2 | tests |
 | `byteorder-lite` | 0.1.0 | tests |
@@ -184,8 +183,8 @@ bring in, without the review, since nothing shipped links them.
 | `hybrid-array` | 0.4.15 | tests |
 | `image` | 0.25.10 | tests |
 | `image-webp` | 0.2.4 | tests |
-| `jobserver` | 0.1.35 | fuzz (proto), fuzz (store), fuzz (thumbnail) |
-| `libfuzzer-sys` | 0.4.13 | fuzz (proto), fuzz (store), fuzz (thumbnail) |
+| `jobserver` | 0.1.35 | fuzz (proto), fuzz (store), fuzz (thumbnail), fuzz (toml) |
+| `libfuzzer-sys` | 0.4.13 | fuzz (proto), fuzz (store), fuzz (thumbnail), fuzz (toml) |
 | `miniz_oxide` | 0.8.9 | tests |
 | `miniz_oxide` | 0.9.1 | tests |
 | `moxcms` | 0.8.1 | tests |
@@ -196,6 +195,7 @@ bring in, without the review, since nothing shipped links them.
 | `quick-error` | 2.0.1 | tests |
 | `rand_xorshift` | 0.5.0 | tests |
 | `regex-syntax` | 0.8.11 | tests |
+| `serde_core` | 1.0.230 | fuzz (toml), tests |
 | `sha2` | 0.11.1 | tests |
 | `simd-adler32` | 0.3.10 | tests |
 | `typenum` | 1.20.1 | tests |

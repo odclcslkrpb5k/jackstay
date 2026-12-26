@@ -1,0 +1,6 @@
+es = 5e51_0000
+max_pinned = 0b11
+
+[capture]
+pe = false
+viewer = "feh \\ \"x\""

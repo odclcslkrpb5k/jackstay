@@ -76,8 +76,6 @@ fn bad_usage_is_2_and_no_daemon_is_3() {
     assert!(String::from_utf8_lossy(&help.stdout).contains("popup"));
 }
 
-/// `popup` and `settings` ask the running jackstay-ui; without one they fail with status 3, and say
-/// so as a desktop notification too, since run from a hotkey or a menu nothing shows stderr.
 /// A program at `path` that runs the bash commands `body` (tests/stand-in says how, and why).
 fn stand_in(path: &Path, body: &str) {
     ok(std::fs::write(format!("{}.sh", path.display()), body));
@@ -85,6 +83,8 @@ fn stand_in(path: &Path, body: &str) {
     ok(std::os::unix::fs::symlink(script, path));
 }
 
+/// `popup` and `settings` ask the running jackstay-ui; without one they fail with status 3, and say
+/// so as a desktop notification too, since run from a hotkey or a menu nothing shows stderr.
 #[test]
 fn popup_and_settings_ask_the_ui_and_say_so_where_a_user_sees_it_if_none_runs() {
     let root = dir();

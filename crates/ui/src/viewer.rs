@@ -1,32 +1,10 @@
 //! The program Shift+click opens an image entry in (docs/ui.md, "Opening an image"): a command
 //! that shows what is on the clipboard, run once the daemon has put the entry there.
 
-use std::fs;
-use std::io;
-use std::path::Path;
 use std::process::{Command, Stdio};
-
-use jackstayd::config::{self, Config};
 
 /// The most characters of a command shown in a message.
 const SHOWN_CHARS: usize = 40;
-
-/// The command to run: `popup.image_viewer` from the configuration at `path`, read each time, so
-/// a change needs no restart.
-///
-/// # Errors
-/// Why the file could not be used. Not taken as the default, which might not be what it asks for.
-pub fn command(path: &Path) -> Result<String, String> {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Config::default().image_viewer),
-        Err(e) => return Err(format!("{} is unreadable: {}", path.display(), e.kind())),
-    };
-    match config::parse(&text) {
-        Ok(c) => Ok(c.image_viewer),
-        Err(e) => Err(format!("{}: {e}", path.display())),
-    }
-}
 
 /// Runs `command` in a shell and waits until it ends, however long its window stays open.
 ///

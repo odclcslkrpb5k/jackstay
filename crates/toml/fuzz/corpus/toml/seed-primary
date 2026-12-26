@@ -1,0 +1,7 @@
+# A primary with a machine to its right.
+[history]
+max_entries = 200
+
+[input]
+primary = true
+right = "xiphos"

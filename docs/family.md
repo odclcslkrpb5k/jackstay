@@ -2,12 +2,9 @@
 
 How Jackstay comes to hold the family's line (paranoid-codecs, Mainsheet, Cartouche): no `unsafe`,
 and nothing third-party that is not justified, the default being to build it ourselves. Status:
-**accepted 2026-12-23** (owner), red-teamed twice (passes 1 and 2, at the end). Slices 1, 2
-and 4 built (4 on 2026-12-25); the counts below are from a7ebe3f, and the ledger (docs/dependencies.md) holds the
-current ones.
-
-Open, for the owner when the slice starts: in slice 3, whether a `config.toml` the new parser
-refuses starts the daemon with the defaults, saying so, or stops it as today.
+**accepted 2026-12-23** (owner), red-teamed twice (passes 1 and 2, at the end). Slices 1, 2,
+4 (2026-12-25) and 3 (2026-12-26) are built. The counts below are from a7ebe3f; the ledger
+(docs/dependencies.md) holds the current ones.
 
 ## The owner's decisions (2026-12-21)
 
@@ -121,10 +118,15 @@ Each is its own commit, gated, shipped on the owner's word.
    - **The real files:** the owner's `config.toml` from athena, xiphos and flapper go into the
      test corpus first, and what the settings window writes (`\uXXXX` escapes, UTF-8 peer names)
      is generated in the tests.
-   - **An existing file refused after an upgrade** stops the daemon with status 2, which systemd
-     does not restart (docs/daemon.md, "Exit statuses"). The two-sided test is what prevents it;
-     the owner decides whether, on top, a refused file should start with the defaults and say so
-     in the journal and `jackstay status`.
+   - **A refused file starts the daemon with the defaults** (owner, 2026-12-26), with a warning in
+     the settings window and the reason in the journal; until then it stopped the daemon with
+     status 2. The defaults must not cost saved history, which they would have trimmed to 100
+     entries: docs/daemon.md, "Configuration".
+   - **As built** (`crates/toml`): refused by name are arrays, decimals, dates and times, and
+     tables nested past 80. `toml` stays as its test oracle. A mistake is reported with its line,
+     column and reason, where before it was "not valid TOML". Every mutant is caught or stops the
+     tests by looping, but one that changes nothing (`|` for `^` on a digit just shifted in). The corpus has files like athena's
+     and one with every key, written by hand; xiphos's and flapper's own are still to be asked for.
 4. **Thumbnails from paranoid-codecs (Substitute).** Built 2026-12-25: PNG, JPEG, GIF, WebP and
    BMP, all five, so `image` and the 20 crates it brought leave the programs (9 of the 21 with
    `unsafe`, 1,073 uses); it stays as a dev-dependency, to make the tests' images. The rule was a
@@ -299,7 +301,7 @@ grows by (to be measured with slice 2).
 |---|---|---|
 | 1 | Lists by crate name, as Mainsheet's, miss new `unsafe` in a new version | Rows keyed by name and version, with the scan's count; a plant for it |
 | 2 | Replacing `toml` removes nothing from the build graph: GTK's build scripts bring it | Slice 3's gain restated: no third-party parser of a user's file at run time |
-| 3 | A config the new parser refuses stops the daemon, unrestarted | Every form `toml` accepts for our types; two-sided differential; the owner's real files; defaults-on-refusal is the owner's call |
+| 3 | A config the new parser refuses stops the daemon, unrestarted | Every form `toml` accepts for our types; two-sided differential; the owner's real files; defaults-on-refusal is the owner's call (decided 2026-12-26: the defaults) |
 | 4 | SHA-256's input is secret (clipboard), not public; 5 crates go, not 7; a wrong hash drops history everywhere; SHA-NI speed | Constant time from the algorithm, a review item; counts corrected; existing blobs checked on all three machines first; speed measured |
 | 5 | Equal pixels impossible; flat 1/8 too small; GIF placement, CMYK and grey are ours to write; threads killed by seccomp; `image` keeps 5 crates | Tolerance; `Scale::covering`; that code tested as ours; `threads` off, gate-checked; strace again; counts corrected |
 | 6 | A git source breaks `deny.toml`, `tools/third-party` and a fuzz lockfile | Part of slice 4 |

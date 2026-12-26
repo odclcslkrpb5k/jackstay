@@ -51,15 +51,15 @@ command in `config.toml`'s `popup.image_viewer`. On any other entry Shift change
   image_viewer = "xclip -selection clipboard -o -t image/png | feh -"
   ```
 
-  The file is read at each use, so a change needs no restart. The settings window has no field for
-  it, and keeps it when it saves.
+  The file is read at each use, so a change needs no restart; one that cannot be used means the
+  default viewer, as it means every other default. The settings window has no field for it, and
+  keeps it when it saves.
 - It runs as a systemd unit of its own (`systemd-run --user`), not as a child of `jackstay-ui`:
   that service ends every process in it when it stops, so an update would close the viewer.
   `ExitType=cgroup` keeps a viewer that goes into the background. Its output is in the journal.
-- If it does not start (no such program, no user manager, a `config.toml` that is refused), the
-  popup opens again to say why. "Program not found" is the shell's status 127, so only the last
-  command of a pipeline is noticed missing; any other failure is the viewer's to show, or in the
-  journal.
+- If it does not start (no such program, no user manager), the popup opens again to say why.
+  "Program not found" is the shell's status 127, so only the last command of a pipeline is noticed
+  missing; any other failure is the viewer's to show, or in the journal.
 - Shift counts as the button goes down, so letting it go before the button still opens the viewer.
 
 ## Thumbnails
@@ -117,14 +117,16 @@ popup's second press cannot work from a menu), and **Settings…**.
 - **History:** entries kept, size kept (MiB), pinned entries; **Copying:** largest item kept and
   most kept from one copy (MiB). These are the daemon's `config.toml` keys (docs/daemon.md,
   "Configuration"), each field limited to the range the daemon accepts, and checked with the
-  daemon's own parser before saving, so a saved file is never one the daemon refuses. A size
-  given in bytes by hand is shown to the nearest MiB and kept exact unless its field changes.
-  The daemon reads the file only as it starts, so saving a change restarts it, or starts it if
-  a refused file had stopped it (`systemctl --user --no-block restart jackstayd.service`; its
-  history is saved on the way down). The file is replaced whole; a symbolic link to it is
-  followed and kept. Lowering a limit drops the oldest entries beyond it; lowering the largest item kept
-  drops saved entries bigger than it, as the window says. A file the daemon refuses is shown as
-  the defaults, with why, and saving replaces it.
+  daemon's own parser before saving, so a saved file is never one the daemon refuses. A size given
+  in bytes by hand is shown to the nearest MiB and kept exact unless its field changes. The daemon
+  reads the file only as it starts, so saving a change restarts it (`systemctl --user --no-block
+  restart jackstayd.service`; its history is saved on the way down). The file is replaced whole; a
+  symbolic link to it is followed and kept. Lowering a limit drops the oldest entries beyond it;
+  lowering the largest item kept drops saved entries bigger than it, as the window says. A
+  `config.toml` that cannot be used is shown as the defaults, which the daemon starts with too,
+  under a warning at the top of the window that says why and stays until the file is good; saving
+  replaces the file. A `config.toml` changed since the window read it is not written over: Save says
+  so, and only a second Save changes it.
 - **History hotkey:** the popup's binding in Xfce's keyboard shortcuts, the same
   `/commands/custom/KEYS` that `tools/install --hotkey` writes, for `~/.local/bin/jackstay popup`
   (the `jackstay` beside `jackstay-ui`). **Change…** takes the next keys pressed (Esc stops);
@@ -178,16 +180,16 @@ icon, each menu item (the dialog's Cancel default included), a host's `EventGrou
 restarting, and no session bus at all. The tests give every UI `DBUS_SESSION_BUS_ADDRESS`
 (`disabled:` when they want no bus): unset, GLib would try to start one.
 
-`crates/ui/tests/settings.rs` runs the settings window on Xvfb with `xfconf-query` and
-`systemctl` stood in for by scripts: a limit saved (and only it, with exact bytes kept) and the
-daemon restarted; nothing saved when nothing changed, on Cancel or Esc, or for limits the daemon
-would refuse; a refused file replaced; failures keeping the window open; the hotkey rebound,
+`crates/ui/tests/settings.rs` runs the settings window on Xvfb with `xfconf-query` and `systemctl`
+stood in for by scripts: a limit saved (and only it, with exact bytes kept) and the daemon
+restarted; nothing saved when nothing changed, on Cancel or Esc, or for limits the daemon would
+refuse; a refused file warned of and replaced; failures keeping the window open; the hotkey rebound,
 refused when taken or without a modifier, and removed; starting at login turned off and on; no
-`xfconf-query` or autostart entry. GTK 3 clicks a button reached by its mnemonic only after
-showing the press for 250 ms, so the tests wait that long before the next key. `xdotool key F9`
-adds an Alt press (the F-keys' Ctrl+Alt level in the keymap), so a bare function key is tested
-without a display, in `tests/desktop.rs`, with the shortcut listing, the autostart entry and the
-fields' mapping.
+`xfconf-query` or autostart entry. GTK 3 clicks a button reached by its mnemonic only after showing
+the press for 250 ms, so the tests wait that long before the next key. `xdotool key F9` adds an Alt
+press (the F-keys' Ctrl+Alt level in the keymap), so a bare function key is tested without a
+display, in `tests/desktop.rs`, with the shortcut listing, the autostart entry and the fields'
+mapping.
 
 `crates/ui/tests/popup.rs` runs the real `jackstay-ui` on Xvfb, driven with xdotool (keys go
 through its grab, as a person's do), against a stand-in daemon that records every request: Enter,

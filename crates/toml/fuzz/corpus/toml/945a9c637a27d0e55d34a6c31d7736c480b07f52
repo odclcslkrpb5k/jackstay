@@ -1,0 +1,5 @@
+#
+[:istory]
+max_entries = 2_001
+max_bytes = 0x4000_A0
+max_per_b.r

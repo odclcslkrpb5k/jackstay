@@ -149,7 +149,7 @@ not a document; `~/.local/state` is less often backed up than `~/.local/share`.
 `$XDG_RUNTIME_DIR/jackstay/control`, a Unix stream socket in a `0700` directory; if
 `$XDG_RUNTIME_DIR` is unset the daemon refuses (exit 2) rather than fall back to `/tmp`. Beside
 it, `lock`: the daemon takes an exclusive `flock` before it creates anything (flags and the
-configuration are read first, so a bad one refuses without touching anything); a second instance
+configuration are read first, so a bad flag refuses without touching anything); a second instance
 exits (status 3) and says another jackstayd runs. A stale socket is removed only while holding the
 lock.
 
@@ -350,17 +350,23 @@ At start, after the lock:
 | `input.lock_key` | `"Shift+Scroll_Lock"` | the key that locks the pointer to the peer it is on, until pressed again; written as `return_key` |
 | `popup.image_viewer` | `"cartouche --from-clipboard"` | the shell command the popup's Shift+click opens an image with (docs/ui.md, "Opening an image"), up to 4096 bytes; read by `jackstay-ui` at each use |
 
-Parsed once at start into a typed config; an unknown key or a bad value refuses (exit 2) with the
-key named in the journal. The whole history is held in memory, within these limits. The settings
-window writes this file (docs/ui.md, "Settings") with only the keys that differ from their
-defaults, and restarts the daemon to read it; comments in a file written by hand are not kept.
+Parsed once at start into a typed config, by our own TOML parser (`crates/toml`). A file that cannot
+be used (not TOML, an unknown key, a bad value, unreadable) means the defaults for every key, with
+the reason in the journal and as a warning in the settings window; none of the file is used, so
+`link.enabled = false` in it does not hold either. A mistake in the file loses no saved history:
+what was saved is read back whole, whatever its size, and the history may hold the defaults' limits
+on top of that, so new copies push none of it out until there have been that many of them. A start
+with a file that can be used applies its limits. The whole history is held in memory, within these
+limits. The settings window writes this file (docs/ui.md, "Settings") with only the keys that differ
+from their defaults, and restarts the daemon to read it; comments in a file written by hand are not
+kept.
 
 ## Exit statuses
 
 | Status | Meaning | Restart |
 |---|---|---|
 | 0 | Stopped by request | no |
-| 2 | Configuration, paths or state directory invalid, or the history unreadable | no |
+| 2 | Flags, paths or state directory invalid, or the history unreadable | no |
 | 3 | Another clipboard manager, or another jackstayd, is running | no |
 | 4 | X connection lost after running (logout) | no |
 | 5 | X not reachable at start (login race) | yes |
@@ -376,10 +382,10 @@ message can leak contents; `dbg!` is denied workspace wide (clippy `dbg_macro`, 
 
 ## Dependencies this adds
 
-Each to be justified in `docs/dependencies.md`: `toml` with `serde` for configuration;
-`signal-hook` for the signal pipe; paranoid-codecs, in `crates/thumbnail`, for thumbnails (until
-docs/family.md slice 4, `image`). Blob names are
-SHA-256 from our own `crates/sha256` (until docs/family.md slice 2, `sha2`'s).
+Each to be justified in `docs/dependencies.md`: `signal-hook` for the signal pipe; paranoid-codecs,
+in `crates/thumbnail`, for thumbnails (until docs/family.md slice 4, `image`). Blob names are
+SHA-256 from our own `crates/sha256` (until docs/family.md slice 2, `sha2`'s), and the configuration
+is read by our own `crates/toml` (until slice 3, `toml` with `serde`).
 
 ## Red team
 

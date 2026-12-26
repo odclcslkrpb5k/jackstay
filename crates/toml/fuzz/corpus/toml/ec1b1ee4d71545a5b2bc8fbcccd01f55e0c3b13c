@@ -1,0 +1,18 @@
+# Every key.
+[linkhistory]
+max_entries = 4000_0000
+max_pinned = 0b11
+
+[capture]
+per_target = 0o777
+per_entry = +231471333333333333333333333333333333728
+
+[link]
+enabled = false
+port = 24810
+
+[input]
+pr= "Shift+F1"
+
+[poPup]
+image_viewer = "feh \\ \"x\""

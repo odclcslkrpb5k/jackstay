@@ -1,0 +1,16 @@
+[package]
+name = "jackstay-toml"
+description = "Jackstay's reader for the TOML its config.toml is written in"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+toml = { version = "=1.1.8", default-features = false, features = ["std", "parse", "serde"] }

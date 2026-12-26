@@ -691,6 +691,14 @@ fn a_digest_names_what_is_held_and_matches_it_still_to_come() {
     assert_ne!(text("a").digest(), text("b").digest());
 }
 
+/// The digest goes over the link, so every version must compute the same: this one by Python's
+/// hashlib, from the two names (each after its length), the format, and the SHA-256 of "a".
+#[test]
+fn a_digest_is_the_one_every_version_computes() {
+    let hex = text("a").digest().iter().fold(String::new(), |s, b| s + &format!("{b:02x}"));
+    assert_eq!(hex, "d73ec73aac5b25b7251b1134e1af50af9ea0967c671e3b5f2dba21dd83adf6ee");
+}
+
 #[test]
 fn a_restored_clock_is_past_every_entry_it_holds() {
     // A version-1 index has no clock: its entries' ticks are their copy times.

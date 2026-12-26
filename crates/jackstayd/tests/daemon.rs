@@ -7,7 +7,7 @@ use std::io::Write;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use jackstay_proto::control::{Error, Request, Response};
+use jackstay_proto::control::{Error, Request, Response, Summary};
 use jackstayd::client::Client;
 use support::*;
 #[test]
@@ -150,7 +150,7 @@ fn clipmans_history_is_imported_once_behind_jackstays() {
 }
 
 #[test]
-fn a_second_instance_and_a_bad_configuration_are_refused() {
+fn a_second_instance_is_refused() {
     let x = Xvfb::start();
     let home = Home::new();
     let d = Daemon::start(&x, &home);
@@ -174,8 +174,78 @@ fn a_second_instance_and_a_bad_configuration_are_refused() {
         .spawn());
     assert_eq!(refused(sharing), Some(3));
     assert_eq!(d.stop(), Some(0));
-    ok(std::fs::write(home.config(), "[history]\nmax_entires = 5\n"));
-    assert_eq!(refused(Daemon::spawn(&x, &home)), Some(2));
+}
+
+/// The daemon runs with the defaults, says why, and deletes nothing the refused file may have
+/// allowed: here more entries than the default 100, and one item larger than the default 64 MiB.
+#[test]
+fn a_configuration_that_cannot_be_used_means_the_defaults_and_keeps_the_history() {
+    const LARGE: usize = (64 << 20) + 1;
+    let x = Xvfb::start();
+    let home = Home::new();
+    ok(std::fs::write(
+        home.config(),
+        "[history]\nmax_entries = 200\n[capture]\nper_target = 134217728\n",
+    ));
+    // 120 texts of clipman's, then a large one copied, and a small one, so it is not the newest.
+    let clipman = home.root.join("cache/xfce4/clipman");
+    ok(std::fs::create_dir_all(&clipman));
+    let texts = (0..120).fold(String::new(), |s, n| s + &format!("text {n};"));
+    ok(std::fs::write(clipman.join("textsrc"), format!("[texts]\ntexts={texts}\n")));
+    let d = Daemon::start(&x, &home);
+    let listed = |home: &Home| match ask(home, Request::List { offset: 0, limit: 500 }) {
+        Response::List { entries, .. } => entries,
+        other => panic!("{other:?}"),
+    };
+    let large = copy(&x, &"x".repeat(LARGE));
+    eventually("the large copy", || listed(&home).len() == 121);
+    let small = copy(&x, "small");
+    eventually("the small copy", || listed(&home).len() == 122);
+    kill(large);
+    kill(small);
+    let before = listed(&home);
+    let large = u64::try_from(LARGE).unwrap_or(0);
+    assert!(before.iter().any(|e| e.size >= large), "the large copy kept whole");
+    assert_eq!(d.stop(), Some(0));
+
+    // Refused: a typo, then no file at all to read.
+    let mut before = before;
+    for unreadable in [false, true] {
+        let _ = std::fs::remove_file(home.config());
+        let why = if unreadable {
+            ok(std::fs::create_dir(home.config()));
+            "unreadable: is a directory"
+        } else {
+            ok(std::fs::write(home.config(), "[history]\nmax_entries = 200\nmax_pinned = \n"));
+            "line 3, column 14: "
+        };
+        let d = Daemon::start(&x, &home);
+        assert_eq!(listed(&home), before, "nothing lost");
+        // Past the check of every blob, which would drop what it could not read back.
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(listed(&home), before, "nothing lost once checked");
+        let log = ok(std::fs::read_to_string(home.root.join("daemon.log")));
+        assert!(log.contains(why), "{log}");
+        assert!(log.contains("running with the defaults"), "{log}");
+        // New copies push out nothing either.
+        for n in 0..3 {
+            let owner = copy(&x, &format!("new {n} {unreadable}"));
+            eventually("the new copy", || listed(&home).len() == before.len() + 1);
+            kill(owner);
+            let now = listed(&home);
+            let ids = |l: &[Summary]| l.iter().map(|e| e.id).collect::<Vec<_>>();
+            assert_eq!(ids(&now[1..]), ids(&before), "nothing pushed out");
+            before = now;
+        }
+        assert_eq!(d.stop(), Some(0));
+    }
+
+    // With a file it can use, the limits are the file's again.
+    ok(std::fs::remove_dir(home.config()));
+    ok(std::fs::write(home.config(), "[history]\nmax_entries = 5\n"));
+    let d = Daemon::start(&x, &home);
+    assert_eq!(listed(&home).len(), 5);
+    assert_eq!(d.stop(), Some(0));
 }
 
 #[test]

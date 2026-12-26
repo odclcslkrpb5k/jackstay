@@ -6,6 +6,7 @@ mod support;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use jackstay_ui::settings::warning;
 use jackstayd::ui_socket::{self, Ask};
 use support::{Ui, eventually, ok, stand_in, start_with};
 
@@ -102,6 +103,16 @@ impl Desk {
             .args(["search", "--onlyvisible", "--name", "Jackstay settings"])
             .output());
         out.status.success()
+    }
+
+    /// The window's height in pixels.
+    fn height(&self) -> u32 {
+        let search = ["search", "--onlyvisible", "--name", "Jackstay settings"];
+        let geometry = ["getwindowgeometry", "--shell"];
+        let out = ok(self.ui.x.command("xdotool").args(search).args(geometry).output());
+        let out = String::from_utf8_lossy(&out.stdout).into_owned();
+        let height = out.lines().find_map(|l| l.strip_prefix("HEIGHT=")?.parse().ok());
+        height.unwrap_or_else(|| panic!("no height in {out:?}"))
     }
 
     /// `jackstay settings`, and the window shown with the keyboard.
@@ -207,12 +218,57 @@ fn a_configuration_the_daemon_refuses_is_replaced_on_save() {
     ok(std::fs::create_dir_all(d.root.join("config/jackstay")));
     ok(std::fs::write(d.config(), "[history]\nmax_entires = 5\n"));
     d.open();
+    let warned = d.height();
     d.keys(&["alt+s"]);
     d.closed();
     assert_eq!(ok(std::fs::read_to_string(d.config())), HEADER, "the defaults");
     eventually("the restart", || {
         d.read("systemctl-calls").contains("--no-block restart jackstayd.service")
     });
+    // The warning is gone with the file: the window is shorter by at least its lines.
+    d.open();
+    let plain = d.height();
+    assert!(warned > plain + 40, "{warned} high with the warning, {plain} without");
+    d.keys(&["Escape"]);
+    d.closed();
+    // And back, in the same window, with a file broken again.
+    ok(std::fs::write(d.config(), "[history\n"));
+    d.open();
+    assert!(d.height() > plain + 40, "no warning the second time");
+    // What the bottom line says does not take its place.
+    d.press("alt+g");
+    d.keys(&["j", "Escape"]);
+    assert!(d.height() > plain + 40, "the warning went");
+}
+
+/// The warning asks for the file to be corrected: done with the window open, Save must not put
+/// the defaults over it.
+#[test]
+fn a_file_corrected_while_the_window_is_open_is_not_overwritten() {
+    let d = desk("corrected", "", Some(ENTRY));
+    ok(std::fs::create_dir_all(d.root.join("config/jackstay")));
+    ok(std::fs::write(d.config(), "[history]\nmax_entires = 500\n"));
+    d.open();
+    let warned = d.height();
+    let corrected = "[history]\nmax_entries = 500\n[link]\nenabled = false\n";
+    ok(std::fs::write(d.config(), corrected));
+    d.keys(&["alt+s"]);
+    d.stays_open();
+    assert_eq!(ok(std::fs::read_to_string(d.config())), corrected);
+    assert_eq!(d.read("systemctl-calls"), "");
+    eventually("the warning to go", || d.height() < warned);
+    // Told, Save again puts the window's limits in it, and keeps what the window does not show.
+    d.keys(&["alt+s"]);
+    d.closed();
+    let saved = ok(std::fs::read_to_string(d.config()));
+    assert_eq!(saved, format!("{HEADER}\n[link]\nenabled = false\n"));
+}
+
+#[test]
+fn the_warning_says_why_and_what_to_do() {
+    let said = warning("line 3, column 14: a value is missing");
+    assert!(said.starts_with("config.toml cannot be used: line 3, column 14: a value is missing."));
+    assert!(said.contains("starts with the defaults") && said.contains("Save to replace it"));
 }
 
 #[test]

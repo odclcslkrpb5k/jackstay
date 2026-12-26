@@ -21,6 +21,17 @@ const LIMITS_NOTE: &str = "Saving restarts jackstayd to apply these. Lowering a 
                            entries bigger than it.";
 const PRESS: &str = "Press the keys… (Esc cancels)";
 
+/// The warning shown while `config.toml` cannot be used, for the reason `why`.
+#[must_use]
+pub fn warning(why: &str) -> String {
+    format!(
+        "config.toml cannot be used: {why}. Until it is corrected, Jackstay starts with the \
+         defaults, shown here, and keeps all saved history. Correct the file and restart \
+         jackstayd, or Save to replace it: every setting in it is lost, and the limits below \
+         apply to the saved history."
+    )
+}
+
 /// What the window asks of its thread.
 #[derive(Debug)]
 pub enum Task {
@@ -93,6 +104,9 @@ struct State {
 #[derive(Debug)]
 pub struct Settings {
     window: gtk::Window,
+    /// Shown while `config.toml` cannot be used, saying `why_refused`.
+    refused: gtk::InfoBar,
+    why_refused: gtk::Label,
     entries: gtk::SpinButton,
     size: gtk::SpinButton,
     pinned: gtk::SpinButton,
@@ -161,6 +175,23 @@ fn section(title: &str) -> (gtk::Frame, gtk::Grid) {
     (frame, grid)
 }
 
+/// The bar for a [`warning`], hidden, and the label in it.
+fn warning_bar() -> (gtk::InfoBar, gtk::Label) {
+    let bar = gtk::InfoBar::new();
+    bar.set_message_type(gtk::MessageType::Warning);
+    let label = gtk::Label::new(None);
+    label.set_xalign(0.0);
+    label.set_line_wrap(true);
+    // A long key has no spaces to break at.
+    label.set_line_wrap_mode(gtk::pango::WrapMode::WordChar);
+    label.set_max_width_chars(56);
+    bar.content_area().pack_start(&label, true, true, 0);
+    label.show();
+    // Shown and hidden by `warn`, not with the rest of the window.
+    bar.set_no_show_all(true);
+    (bar, label)
+}
+
 /// What the hotkey `keys` is shown as.
 fn key_label(keys: Option<&str>) -> String {
     let Some(keys) = keys else { return "None".to_owned() };
@@ -208,6 +239,9 @@ impl Settings {
         window.set_position(gtk::WindowPosition::Center);
         let column = gtk::Box::new(gtk::Orientation::Vertical, 12);
         column.set_border_width(12);
+
+        let (refused, why_refused) = warning_bar();
+        column.pack_start(&refused, false, false, 0);
 
         let (history, grid) = section("History");
         let entries = spin(RANGES.entries);
@@ -264,6 +298,8 @@ impl Settings {
 
         let settings = Rc::new(Settings {
             window,
+            refused,
+            why_refused,
             entries,
             size,
             pinned,
@@ -321,6 +357,7 @@ impl Settings {
                     // Already showing (after a save that partly failed, or asked for during
                     // one): what is now so is kept for the next save, and the fields and the
                     // status keep what was asked and said.
+                    self.warn(loaded.config_problem.as_deref());
                     self.state.borrow_mut().loaded = Some(*loaded);
                 }
                 if asked {
@@ -354,6 +391,12 @@ impl Settings {
         let _ = self.tasks.send(task);
     }
 
+    /// Shows that `config.toml` cannot be used, and why, or nothing.
+    fn warn(&self, why: Option<&str>) {
+        self.why_refused.set_text(&why.map_or_else(String::new, warning));
+        self.refused.set_visible(why.is_some());
+    }
+
     fn fill(&self, loaded: Loaded) {
         let f = form::fields(&loaded.config);
         for (spin, value) in [
@@ -365,9 +408,8 @@ impl Settings {
         ] {
             spin.set_value(float(value));
         }
-        self.status.set_text(&loaded.config_problem.as_ref().map_or_else(String::new, |why| {
-            format!("config.toml could not be used ({why}); saving replaces it.")
-        }));
+        self.status.set_text("");
+        self.warn(loaded.config_problem.as_deref());
         let hotkeys = loaded.hotkeys(&self.places);
         let readable = hotkeys.is_some();
         for w in [&self.change, &self.unbind] {

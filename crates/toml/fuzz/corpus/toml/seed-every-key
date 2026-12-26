@@ -1,0 +1,18 @@
+[history]
+max_entries = 500
+max_bytes = 1_073_741_824
+max_pinned = 2000
+[capture]
+per_target = 0x8000000
+per_entry = 268435456
+[link]
+enabled = true
+port = 24810
+[input]
+primary = true
+left = "xiphos"
+right = "0123456789abcdef"
+return_key = "Scroll_Lock"
+lock_key = 'Shift+Scroll_Lock'
+[popup]
+image_viewer = "cartouche --from-clipboard"

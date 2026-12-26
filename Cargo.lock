@@ -692,6 +692,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "jackstay-toml"
+version = "0.0.0"
+dependencies = [
+ "proptest",
+ "toml",
+]
+
+[[package]]
 name = "jackstay-ui"
 version = "0.0.0"
 dependencies = [
@@ -733,6 +741,7 @@ dependencies = [
  "jackstay-selection",
  "jackstay-store",
  "jackstay-thumbnail",
+ "jackstay-toml",
  "jackstay-x11-clip",
  "jackstay-x11-input",
  "proptest",
@@ -742,7 +751,6 @@ dependencies = [
  "rustls",
  "signal-hook",
  "tokio",
- "toml",
  "x11rb",
 ]
 

@@ -446,7 +446,8 @@ Clipboard is symmetric: any machine may copy and any may paste.
 ### 5.6 Configuration and operation
 
 - `~/.config/jackstay/config.toml`, parsed once at start into a typed config. An invalid config
-  refuses to start, with the field named. The settings window writes the same file.
+  means the defaults, with the reason in the journal and the settings window (owner, 2026-12-26;
+  until then it refused to start). The settings window writes the same file.
 - `jackstayd` is a systemd user unit, started from XDG autostart by a script that runs
   `systemctl --user import-environment DISPLAY XAUTHORITY` and then starts the unit, because Xfce
   never reaches `graphical-session.target`. `Restart=on-failure`, with the "X connection lost"

@@ -238,9 +238,12 @@ fn a_helper_that_writes_too_much_or_lies_gives_no_thumbnail() {
     .enumerate()
     {
         let dir = scratch(&format!("lies{n}"));
-        let mut t = ok(Thumbnails::start(fake_helper(&dir, script)));
+        let ran = dir.join("ran");
+        let script = format!(": > {}; {script}", ran.display());
+        let mut t = ok(Thumbnails::start(fake_helper(&dir, &script)));
         t.sync(&h);
         assert_eq!(settled(&mut t, id, Duration::from_secs(20)), Thumb::Absent, "{script}");
+        assert!(ran.exists(), "never ran: {script}");
     }
 }
 

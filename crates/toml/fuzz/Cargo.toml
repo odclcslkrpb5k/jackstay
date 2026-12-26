@@ -1,0 +1,24 @@
+# Fuzz target for jackstay-toml (TS-16), held against the `toml` crate. Built only by cargo-fuzz,
+# on the pinned nightly; kept out of the workspace so the stable gate never needs nightly.
+[package]
+name = "jackstay-toml-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+jackstay-toml = { path = "..", version = "=0.0.0" }
+toml = { version = "=1.1.8", default-features = false, features = ["std", "parse", "serde"] }
+
+[[bin]]
+name = "toml"
+path = "fuzz_targets/toml.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

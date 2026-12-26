@@ -1,0 +1,13 @@
+# Every key.
+[history]
+max_entries = 1_00p
+max_bytes = 0x4000_0000
+max_pinne= 0b11
+
+[capture]
+per_target = 0o777
+per_entry = 4.17728
+
+[link]
+enabled = false
+viewer = "feh \\ \"x\""

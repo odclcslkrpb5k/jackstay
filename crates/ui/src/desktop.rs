@@ -60,8 +60,8 @@ impl Places {
 pub struct Loaded {
     /// The configuration in force at the daemon's next start: the defaults if there is no file.
     pub config: Config,
-    /// Why the file could not be read, if it could not; the defaults are shown, and saving
-    /// replaces it.
+    /// Why the file cannot be used, if it cannot; the defaults are shown, as `jackstayd` starts
+    /// with them, and saving replaces it.
     pub config_problem: Option<String>,
     /// Every key binding in Xfce's keyboard shortcuts, as (property, value); `None` if they could
     /// not be read (no `xfconf-query`).
@@ -90,14 +90,7 @@ pub struct Changes {
 /// Reads every setting.
 #[must_use]
 pub fn load(places: &Places) -> Loaded {
-    let (config, config_problem) = match fs::read_to_string(&places.config) {
-        Ok(text) => match config::parse(&text) {
-            Ok(c) => (c, None),
-            Err(e) => (Config::default(), Some(e.to_string())),
-        },
-        Err(e) if e.kind() == io::ErrorKind::NotFound => (Config::default(), None),
-        Err(e) => (Config::default(), Some(format!("unreadable: {}", e.kind()))),
-    };
+    let (config, config_problem) = config::read(&places.config);
     let shortcuts = xfconf(&["-c", CHANNEL, "-l", "-v"]).ok().map(|out| listing(&out));
     let login = fs::read_to_string(&places.autostart).ok().map(|t| starts_at_login(&t));
     Loaded { config, config_problem, shortcuts, login }
@@ -108,10 +101,19 @@ pub fn load(places: &Places) -> Loaded {
 #[must_use]
 pub fn save(places: &Places, loaded: &Loaded, changes: &Changes) -> Vec<String> {
     let mut problems = Vec::new();
-    if let Some(c) = &changes.config {
+    // Corrected by hand meanwhile, perhaps, as the window's warning asks: not written over unseen.
+    let read = config::read(&places.config);
+    let stale = (&read.0, &read.1) != (&loaded.config, &loaded.config_problem);
+    if changes.config.is_some() && stale {
+        problems.push(
+            "config.toml was changed while this window was open, so it was not saved. Cancel and \
+             open the settings again to see it, or Save again to put these limits in it."
+                .to_owned(),
+        );
+    } else if let Some(c) = &changes.config {
         match write_file(&places.config, &config::render(c), 0o600) {
-            // The daemon reads its configuration only as it starts: restarted, or started if a
-            // refused file had stopped it. Not waited for: it saves its history on the way down.
+            // The daemon reads its configuration only as it starts. Not waited for: it saves its
+            // history on the way down.
             Ok(()) => {
                 if let Err(e) = run("systemctl", &["--user", "--no-block", "restart", UNIT]) {
                     problems.push(format!(

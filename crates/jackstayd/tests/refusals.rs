@@ -68,13 +68,6 @@ fn stand_in(path: &Path, body: &str) {
 }
 
 #[test]
-fn an_unreadable_configuration_is_refused() {
-    let root = home("config");
-    ok(std::fs::create_dir(root.join("config").join("config.toml")));
-    assert_eq!(status(&root, None), Some(2));
-}
-
-#[test]
 fn clipman_running_or_in_the_panel_is_refused() {
     let root = home("clipman");
     // The panel lists the plugin, though nothing runs it now.

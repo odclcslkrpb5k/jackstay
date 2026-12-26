@@ -517,6 +517,19 @@ fn shift_enter_opens_the_image_in_the_configured_viewer() {
     assert_eq!(daemon.changes(), [Request::Select { id: 13 }]);
 }
 
+/// A configuration that cannot be used means the defaults here too.
+#[test]
+fn a_refused_configuration_opens_the_image_in_the_default_viewer() {
+    let config = "[popup]\nimage_viewer = \"feh\"\ntypo = 1\n";
+    let (ui, root) = with_viewer("view-config", RECORDS, Some(config));
+    let _daemon = images(&ui, Response::Ok);
+    ui.popup();
+    ui.keys(&["Down", "shift+Return"]);
+    ui.closed();
+    eventually("the viewer", || ran(&root).is_some());
+    assert!(ran(&root).unwrap_or_default().ends_with("\n-c\ncartouche --from-clipboard\n"));
+}
+
 /// Without Shift, or on an entry that is not an image, choosing is all that happens.
 #[test]
 fn only_shift_on_an_image_opens_the_viewer() {
@@ -551,16 +564,14 @@ fn a_refused_paste_opens_no_viewer() {
     assert_eq!(ran(&root), None);
 }
 
-/// Opened again to say why: no such program, no user manager, or a configuration refused.
+/// Opened again to say why: no such program, or no user manager.
 #[test]
 fn a_viewer_that_does_not_start_reopens_the_popup() {
-    let refused = "[popup]\nimage_viewer = 5\n";
-    for (name, body, config) in [
-        ("view-missing", "exit 127\n", None),
-        ("view-no-bus", "echo 'Failed to connect to bus' >&2; exit 1\n", None),
-        ("view-config", RECORDS, Some(refused)),
+    for (name, body) in [
+        ("view-missing", "exit 127\n"),
+        ("view-no-bus", "echo 'Failed to connect to bus' >&2; exit 1\n"),
     ] {
-        let (ui, root) = with_viewer(name, body, config);
+        let (ui, root) = with_viewer(name, body, None);
         let daemon = images(&ui, Response::Ok);
         ui.popup();
         ui.keys(&["Down", "shift+Return"]);

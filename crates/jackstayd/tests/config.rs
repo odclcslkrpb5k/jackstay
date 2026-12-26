@@ -2,7 +2,7 @@ use std::num::NonZeroUsize;
 
 use jackstayd::config::{
     Config, ConfigError, Hotkey, Input, MAX_BYTES, MAX_COMMAND, MAX_ENTRIES, MAX_LINK_PORT,
-    MAX_PER_ENTRY, MAX_PER_TARGET, MAX_PINNED, MIN_LINK_PORT, parse, render,
+    MAX_PER_ENTRY, MAX_PER_TARGET, MAX_PINNED, MIN_LINK_PORT, parse, read, render,
 };
 use proptest::prelude::*;
 
@@ -52,10 +52,46 @@ fn unknown_keys_and_bad_values_are_refused_by_name() {
     assert!(parse("[capture]\nper_target = 1\nper_entry = 4294967296\n").is_ok());
     assert_eq!(parse("[capture]\nper_entry = 4294967297\n"), Err(bad("capture.per_entry")));
     assert_eq!(parse("[capture]\nper_target = 10\nper_entry = 9\n"), Err(bad("capture.per_entry")));
-    assert_eq!(parse("[history"), Err(ConfigError::Syntax));
+    let syntax = |s: &str| match parse(s) {
+        Err(ConfigError::Syntax(e)) => (e.line, e.column, e.unsupported),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(syntax("[history"), (1, 9, false));
+    assert_eq!(syntax("[history]\nmax_entries = 1.5\n"), (2, 15, true));
     assert_eq!(ConfigError::UnknownKey("a.b".into()).to_string(), "unknown configuration key a.b");
     assert_eq!(ConfigError::BadValue("a.b".into()).to_string(), "bad value for a.b");
-    assert_eq!(ConfigError::Syntax.to_string(), "the configuration is not valid TOML");
+}
+
+#[test]
+fn a_file_that_cannot_be_used_is_the_defaults_and_why_on_one_line() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("config-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(std::fs::create_dir_all(&dir).is_ok());
+    let path = dir.join("config.toml");
+    assert_eq!(read(&path), (Config::default(), None), "no file");
+    let after = |bytes: &[u8]| {
+        assert!(std::fs::write(&path, bytes).is_ok());
+        read(&path)
+    };
+    let used = Config { max_pinned: 3, ..Config::default() };
+    assert_eq!(after(b"[history]\nmax_pinned = 3\n"), (used, None));
+    let refused = |bytes: &[u8]| match after(bytes) {
+        (config, Some(why)) => {
+            assert_eq!(config, Config::default(), "nothing of a refused file is used");
+            why
+        }
+        other => panic!("{other:?}"),
+    };
+    let typo = refused(b"[history]\nmax_pinned = 3\nmax_entires = 5\n");
+    assert_eq!(typo, "unknown configuration key history.max_entires");
+    let array = refused(b"[popup]\nimage_viewer = [\"feh\"]\n");
+    assert_eq!(array, "line 2, column 16: an array, which no setting takes");
+    assert_eq!(refused(b"a = \"\xff\"\n"), "not UTF-8 text");
+    // A key is the file's text: no line of its own in the journal, and not without end.
+    assert_eq!(refused(b"\"a\\nb\" = 1\n"), "unknown configuration key a b");
+    assert_eq!(refused(format!("{} = 1\n", "k".repeat(5000)).as_bytes()).chars().count(), 200);
+    assert_eq!(read(&dir), (Config::default(), Some("unreadable: is a directory".to_owned())));
 }
 
 #[test]
@@ -156,7 +192,7 @@ fn the_image_viewer_is_read_and_written() {
     assert_eq!(parse(&render(&c)), Ok(c));
     let bad = Err(ConfigError::BadValue("popup.image_viewer".to_owned()));
     let long = format!("\"{}\"", "x".repeat(MAX_COMMAND + 1));
-    for value in ["\"\"", "\" \"", "\"a\\u0000b\"", "5", "[\"feh\"]", &long] {
+    for value in ["\"\"", "\" \"", "\"a\\u0000b\"", "5", &long] {
         assert_eq!(parse(&format!("[popup]\nimage_viewer = {value}\n")), bad, "{value}");
     }
     let longest = "x".repeat(MAX_COMMAND);

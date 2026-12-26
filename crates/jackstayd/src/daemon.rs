@@ -5,6 +5,7 @@
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write as _;
+use std::num::NonZeroUsize;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -15,7 +16,7 @@ use jackstay_selection::{Config as EngineConfig, Limits as CaptureLimits, Report
 use jackstay_x11_clip::{Clipboard, Error as XError};
 
 use crate::coexist;
-use crate::config::{self, Config};
+use crate::config::{self, Config, MAX_PER_TARGET};
 use crate::control::Clients;
 use crate::import;
 use crate::input::{InputThread, Plumbing};
@@ -72,12 +73,19 @@ fn flags(args: &[OsString]) -> Result<Flags, String> {
     Ok(f)
 }
 
-fn read_config(path: &Path) -> Result<Config, String> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => config::parse(&text).map_err(|e| e.to_string()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
-        Err(e) => Err(format!("configuration unreadable: {}", e.kind())),
-    }
+/// Gives the saved `history` its limits when the configuration was refused: what it holds, and the
+/// defaults on top. The refused file may have allowed more than the defaults, and a typo in it
+/// must not delete any of that, now or as new copies arrive; they have the defaults' room.
+fn keep_all(history: &mut History, defaults: Limits) {
+    let unpinned = || history.entries().filter(|e| !e.pinned());
+    let count = unpinned().count();
+    let bytes = unpinned().map(|e| e.content().kept_len()).fold(0, u64::saturating_add);
+    let limits = Limits {
+        max_entries: defaults.max_entries.saturating_add(count),
+        max_bytes: defaults.max_bytes.saturating_add(bytes),
+    };
+    // Evicts nothing: they are at least what it holds.
+    let _ = history.set_limits(limits);
 }
 
 /// What is set up before X is touched.
@@ -91,14 +99,24 @@ struct Setup {
     clients: Clients,
     store_paths: Paths,
     loaded: Loaded,
+    /// The largest saved target read back: `config.per_target`, unless the configuration was
+    /// refused ([`keep_all`]).
+    saved_target: u64,
 }
 
-/// Flags and configuration are read first (a bad one refuses before anything is touched), then
-/// the runtime directory's lock is taken before anything else is made.
+/// Flags are read first (a bad one refuses before anything is touched) and the configuration (one
+/// that cannot be used means the defaults, and the journal says so), then the runtime directory's
+/// lock is taken before anything else is made.
 fn setup(args: &[OsString]) -> Result<Setup, Refusal> {
     let flags = flags(args).map_err(bad)?;
     let dirs = paths::resolve(&|name| std::env::var_os(name), &flags.over).map_err(bad)?;
-    let config = read_config(&dirs.config).map_err(bad)?;
+    let (config, refused) = config::read(&dirs.config);
+    if let Some(why) = &refused {
+        log(&format!(
+            "config.toml cannot be used: {why}; running with the defaults, but keeping all saved \
+             history"
+        ));
+    }
     paths::private_dir(&dirs.runtime).map_err(bad)?;
     let lock =
         paths::lock(&dirs.runtime).map_err(|e| bad(format!("instance lock: {}", e.kind())))?;
@@ -124,10 +142,27 @@ fn setup(args: &[OsString]) -> Result<Setup, Refusal> {
     let limits = Limits { max_entries: config.max_entries, max_bytes: config.max_bytes };
     // A history that cannot be read cannot be written either, and running without one would let a
     // clear made now be undone by the next start that reads the old one: refuse instead.
-    let loaded = store::load(&store_paths, limits, config.per_target)
+    let (read_limits, saved_target) = if refused.is_some() {
+        (Limits { max_entries: NonZeroUsize::MAX, max_bytes: u64::MAX }, MAX_PER_TARGET)
+    } else {
+        (limits, config.per_target)
+    };
+    let mut loaded = store::load(&store_paths, read_limits, saved_target)
         .map_err(|e| bad(format!("history unreadable: {e}")))?;
     report_load(&loaded);
-    Ok(Setup { flags, dirs, config, _locks: (lock, state_lock), clients, store_paths, loaded })
+    if refused.is_some() {
+        keep_all(&mut loaded.history, limits);
+    }
+    Ok(Setup {
+        flags,
+        dirs,
+        config,
+        _locks: (lock, state_lock),
+        clients,
+        store_paths,
+        loaded,
+        saved_target,
+    })
 }
 
 fn report_load(loaded: &Loaded) {
@@ -325,7 +360,6 @@ fn start(args: &[OsString]) -> Result<i32, Refusal> {
     let mut setup = setup(args)?;
     let (clipboard, tracker, imported) = connect(&mut setup)?;
     let signals = signal_pipe()?;
-    let per_target = setup.config.per_target;
     let to_verify = setup.loaded.take_loaded();
     let mut store = Store::new(setup.store_paths.clone(), &setup.loaded);
     // The restore and the import changed what is to be saved; saved here, before anything else
@@ -341,7 +375,7 @@ fn start(args: &[OsString]) -> Result<i32, Refusal> {
         Ok(()) => {}
         Err(e) => log(&format!("store: {e}; retrying")),
     }
-    let (link, store_thread) = start_store(store, to_verify, per_target)?;
+    let (link, store_thread) = start_store(store, to_verify, setup.saved_target)?;
     // This program itself, by the kernel's link, so an upgrade that replaces the file meanwhile
     // still runs the same helper.
     let thumbnails = match Thumbnails::start(PathBuf::from("/proc/self/exe")) {
@@ -364,7 +398,7 @@ fn start(args: &[OsString]) -> Result<i32, Refusal> {
         store: Some(link),
         signals,
         clipman_dir: import::clipman_dir(&setup.dirs.cache_home),
-        per_target,
+        per_target: setup.config.per_target,
         clipman_check: Box::new(|| coexist::clipman_running(Path::new("/proc"))),
         thumbnails,
         link: peer_link,

@@ -82,7 +82,9 @@ fn places() -> Result<Places, String> {
 fn view(places: &Places) {
     let config = places.config.clone();
     let started = std::thread::Builder::new().name("viewer".to_owned()).spawn(move || {
-        if let Err(why) = viewer::command(&config).and_then(|c| viewer::run(&c)) {
+        // Read each time, so a change needs no restart.
+        let (config, _) = jackstayd::config::read(&config);
+        if let Err(why) = viewer::run(&config.image_viewer) {
             on_popup(move |p| p.viewer_failed(&why));
         }
     });
