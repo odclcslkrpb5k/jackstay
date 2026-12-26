@@ -20,7 +20,8 @@ proposals, never edit it.
   shapes `tools/secrets` lists (no digest list, as no shapeless secret is known) and any tracked
   file `tools/allowed-paths` does not admit. No gate reads a commit message: run
   `tools/secrets --text FILE` on it first. `tools/publish` requires CI's success for the commit.
-- **TC-9** `./dev <cmd>` runs anything in the pinned container; a workstation needs only Docker.
+- **TC-9** `./dev <cmd>` runs anything in the pinned container; a workstation needs only Docker. CI
+  keeps the image in GitHub's registry, in a package that must stay private (`dev` says why).
 - **TC-3** `Cargo.lock` committed, every check `--locked`, exact `=` versions.
 - **TC-7** `docs/dependencies.md` justifies each crate; its ledger, checked by `tools/ledger`, has a
   row for every crate in the graph by name and version, with a review of any `unsafe`, build-time

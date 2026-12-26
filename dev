@@ -1,17 +1,73 @@
 #!/usr/bin/env bash
 # Runs a command in the pinned development container, as the host user, with the tree at /work.
+#
+#   ./dev <command>...
+#   ./dev --publish-image    CI only: puts the image in the registry, unless it is there already
+#
+# A workstation builds the image itself. CI, whose every job starts with none, takes the one its
+# first job put in GitHub's registry, named by the hash of the files it is built from, and builds
+# it if that cannot be had.
 set -euo pipefail
 IFS=$'\n\t'
 
 cd "$(dirname "$0")"
 image="jackstay-dev:local"
-# Quiet, but a failed build is built again with its output shown: a quiet build reports only
-# which step failed, not why (an apt fetch on CI, 2026-10-27). Layers that built are cached, and
-# a step that fails only now and then gets this second try.
-if ! docker build --quiet --tag "$image" . >/dev/null; then
-  printf 'dev: the image did not build; again, with its output:\n' >&2
-  docker build --progress=plain --tag "$image" . >&2
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  # Everything of ours the build reads: .dockerignore lets in only what it names.
+  inputs=$(sha256sum -- Dockerfile .dockerignore rust-toolchain.toml)
+  key=$(sha256sum <<<"$inputs")
+  published="ghcr.io/odclcslkrpb5k/jackstay-dev:${key%% *}"
 fi
+
+build() {
+  # Quiet, but a failed build is built again with its output shown: a quiet build reports only
+  # which step failed, not why (an apt fetch on CI, 2026-10-27). Layers that built are cached, and
+  # a step that fails only now and then gets this second try.
+  if ! docker build --quiet --tag "$image" . >/dev/null; then
+    printf 'dev: the image did not build; again, with its output:\n' >&2
+    docker build --progress=plain --tag "$image" . >&2
+  fi
+}
+pulled() {
+  [[ -n "${published:-}" ]] || return 1
+  docker image inspect "$published" >/dev/null 2>&1 || docker pull --quiet "$published" >&2 || return 1
+  docker tag "$published" "$image"
+}
+
+# The image must stay private: it holds programs their makers do not let us hand out (VS Code). A
+# package a workflow creates takes the visibility of its repository, which is public, so CI never
+# creates it: the owner did, by hand, with the tag `placeholder`. And nothing is uploaded unless
+# someone not logged in is refused that tag, just after we were given it. That says nothing of a
+# fork's pull request, whose token GitHub may let read what this repository can: such a run must
+# wait for the owner's approval, a setting of the repository.
+private_package() {
+  local placeholder="${published%:*}:placeholder" nobody answer
+  docker manifest inspect "$placeholder" >/dev/null \
+    || { printf 'dev: cannot read %s, which the owner makes by hand\n' "$placeholder" >&2; return 1; }
+  nobody=$(mktemp -d) || return 1
+  if answer=$(DOCKER_CONFIG=$nobody docker manifest inspect "$placeholder" 2>&1); then
+    printf 'dev: %s is PUBLIC; make it private. Nothing was uploaded\n' "${published%:*}" >&2
+    return 1
+  fi
+  [[ "$answer" == *denied* || "$answer" == *unauthorized* ]] \
+    || { printf 'dev: cannot tell whether the package is private: %s\n' "$answer" >&2; return 1; }
+}
+
+if [[ "${1:-}" == --publish-image ]]; then
+  [[ -n "${published:-}" ]] || { printf 'dev: only CI publishes the image\n' >&2; exit 2; }
+  private_package || exit 1
+  if docker manifest inspect "$published" >/dev/null 2>&1; then
+    printf 'dev: %s is there already\n' "$published" >&2
+    exit 0
+  fi
+  build
+  private_package || exit 1 # again: the build takes minutes
+  docker tag "$image" "$published"
+  docker push --quiet "$published"
+  exit 0
+fi
+
+pulled || build
 mkdir -p .cache
 exec docker run --rm --init \
   --user "$(id -u):$(id -g)" \
