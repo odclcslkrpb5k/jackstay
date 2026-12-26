@@ -1,0 +1,49 @@
+# The files this repository may hold (SH-15): one Perl regular expression a line, matched against
+# the whole path. tools/paths, in the gate, refuses a tracked file that no line admits. A new kind
+# of file is a line here in the same change, where review sees it.
+
+# At the root.
+\.dockerignore
+\.gitignore
+CLAUDE\.md
+Cargo\.(lock|toml)
+Dockerfile
+LICENSE
+README\.md
+THIRD-PARTY-NOTICES\.md
+check
+deny\.toml
+dev
+install\.sh
+rust-toolchain\.toml
+rustfmt\.toml
+\.github/workflows/check\.yml
+
+# Crates, their tests and the tests' clients.
+crates/[a-z0-9-]+/Cargo\.toml
+crates/[a-z0-9-]+/src/[a-z0-9_]+\.rs
+crates/[a-z0-9-]+/examples/[a-z0-9-]+\.rs
+crates/[a-z0-9-]+/tests/([a-z0-9_]+/)?[a-z0-9_]+\.(rs|proptest-regressions)
+crates/jackstayd/tests/conformance/office\.py
+crates/jackstayd/tests/conformance/clients/[a-z0-9]+\.(c|cpp)
+crates/ui/tests/helpers/[a-z0-9]+\.c
+tests/stand-in
+
+# Fuzzing. A corpus file is named by its SHA-1, as cargo-fuzz names it, or is a seed of ours.
+crates/[a-z0-9-]+/fuzz/(\.gitignore|Cargo\.lock|Cargo\.toml)
+crates/[a-z0-9-]+/fuzz/fuzz_targets/[a-z0-9_]+\.rs
+crates/[a-z0-9-]+/fuzz/corpus/[a-z0-9_]+/([0-9a-f]{40}|seed-[a-z0-9-]+)
+
+# What is installed, and the repository's picture.
+data/jackstay-session
+data/autostart/jackstay\.desktop
+data/icons/jackstay(-symbolic)?\.svg
+data/jackstay-social-preview\.(png|svg)
+data/systemd/jackstay(d|-ui)\.service
+
+# Documents and tools, each by name: a stray note or script looks like one of these.
+docs/(conformance|daemon|dependencies|family|input|link|plan|selection|sharing|ui)\.md
+tools/(allowed-paths|fuzz|install|ledger|paths|prove-checks|publish|secrets|test-install|third-party)
+spikes/README\.md
+spikes/[a-z0-9-]+/(Cargo\.lock|Cargo\.toml|run(-[a-z]+)?\.sh)
+spikes/[a-z0-9-]+/src/(bin/)?[a-z0-9_]+\.rs

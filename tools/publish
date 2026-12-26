@@ -1,15 +1,16 @@
-#!/usr/bin/env bash
+#!/usr/bin/env -S bash -p
 # Publishes a release build of HEAD as a GitHub release, named by its 12-character commit hash:
 # what install.sh fetches. Maintainer only.
 #
 #   tools/publish
 #
 # Refuses unless the tree is clean, the gate passed for exactly HEAD's tree (its stamp in
-# .cache/gate), HEAD is on origin/main, and no release of it exists. Then builds the programs in
+# .cache/gate), HEAD is on origin/main, CI passed for it, and no release of it exists. Then builds the programs in
 # the dev container with HEAD's hash built in, checks each says it is that build, installs them
 # with install.sh into a throwaway home in the container, and uploads them with their data files,
 # LICENSE, THIRD-PARTY-NOTICES.md and SHA256SUMS of them all.
-set -euo pipefail
+set -eEuo pipefail
+shopt -s inherit_errexit
 IFS=$'\n\t'
 
 cd "$(dirname "$0")/.."
@@ -22,8 +23,13 @@ full=$(git rev-parse HEAD)
 tree=$(git rev-parse 'HEAD^{tree}')
 [[ -e ".cache/gate/$tree" ]] || die "the gate has not passed for $hash's tree; run ./check"
 git fetch -q origin
-git merge-base --is-ancestor HEAD origin/main || die "$hash is not on origin/main; push first"
+git merge-base --is-ancestor HEAD refs/remotes/origin/main || die "$hash is not on origin/main; push first"
 if gh release view "$hash" --repo "$repo" >/dev/null 2>&1; then die "release $hash already exists"; fi
+# The latest push run for this commit: the gate, the planted bugs and the fuzzers, on a clean machine.
+ci=$(gh api "repos/$repo/actions/workflows/check.yml/runs?head_sha=$full&branch=main&event=push" \
+  --jq '.workflow_runs | sort_by(.run_number) | last | if . then "\(.status) \(.conclusion)" else "absent" end') \
+  || die "CI's result for $hash could not be read"
+[[ "$ci" == "completed success" ]] || die "CI has not passed for $hash (its run: $ci)"
 
 programs=(jackstayd jackstay jackstay-ui)
 ./dev env JACKSTAY_BUILD="$hash" CARGO_TARGET_DIR=/work/.cache/target \

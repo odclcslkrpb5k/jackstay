@@ -1,12 +1,30 @@
-#!/usr/bin/env bash
+#!/usr/bin/env -S bash -p
 # The one gate (TC-5): every check, judged by its own exit status, stopping at the first failure
 # (SH-11). CI runs exactly this. Outside the dev container it re-runs itself inside one.
-set -euo pipefail
+set -eEuo pipefail
+shopt -s inherit_errexit
 IFS=$'\n\t'
 
 cd "$(dirname "$0")"
 if [[ "${JACKSTAY_DEV_CONTAINER:-}" != 1 ]]; then
   exec ./dev ./check "$@"
+fi
+# One at a time in a tree (SH-10): two would judge each other's half-built files. flock holds the
+# lock, not this script's children (--close), so a process a failed test leaves cannot keep it.
+if [[ "${JACKSTAY_GATE_LOCKED:-}" != 1 ]]; then
+  mkdir -p .cache
+  status=0
+  JACKSTAY_GATE_LOCKED=1 flock --nonblock --close --conflict-exit-code 75 .cache/check.lock \
+    ./check "$@" || status=$?
+  if (( status == 75 )); then
+    printf '\n== one gate at a time\nanother ./check is running in this tree\n'
+  fi
+  exit "$status"
+fi
+descriptors=$(ls -l "/proc/$$/fd")
+if [[ "$descriptors" == *check.lock* ]]; then
+  printf '\n== one gate at a time\nthe lock is open in the gate itself, so what it leaves running would keep it\n'
+  exit 1
 fi
 # Build artifacts belong to the tree being checked. Cargo names a workspace member's artifacts by
 # its path relative to the workspace root, so two copies of the tree sharing a target directory
@@ -152,6 +170,8 @@ fuzz=(crates/*/fuzz/Cargo.toml)
 shopt -u nullglob
 (( ${#fuzz[@]} > 0 )) || { printf 'no fuzz crates found\n'; exit 2; }
 step "workspace lints reach every crate" workspace_lints_opt_in
+step "allowed paths" tools/paths
+step "secrets" tools/secrets
 step "hidden characters" hidden_characters
 step "shell scripts (shellcheck)" shell_scripts
 step "format" cargo fmt --all --check

@@ -16,6 +16,10 @@ proposals, never edit it.
 
 - **TC-5** One gate: `./check` (re-runs itself in the container). CI runs exactly it.
   `tools/prove-checks` plants a bug per control and asserts the gate fails at that step.
+- **SH-10, SH-12, SH-15** The gate takes a lock (one at a time in a tree), refuses the secret
+  shapes `tools/secrets` lists (no digest list, as no shapeless secret is known) and any tracked
+  file `tools/allowed-paths` does not admit. No gate reads a commit message: run
+  `tools/secrets --text FILE` on it first. `tools/publish` requires CI's success for the commit.
 - **TC-9** `./dev <cmd>` runs anything in the pinned container; a workstation needs only Docker.
 - **TC-3** `Cargo.lock` committed, every check `--locked`, exact `=` versions.
 - **TC-7** `docs/dependencies.md` justifies each crate; its ledger, checked by `tools/ledger`, has a

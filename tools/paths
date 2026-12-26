@@ -1,0 +1,45 @@
+#!/usr/bin/env perl
+# Every tracked file is one the repository means to hold (SH-15): its path matches a line of
+# tools/allowed-paths, it is an ordinary file, and it is no larger than 1 MiB. The whole tree is
+# judged, not what a change adds, so nothing depends on what it is compared with.
+#
+#   tools/paths      exit 0: all admitted; 1: a finding; 3: the check itself failed
+use strict;
+use warnings;
+use File::Basename qw(dirname);
+
+$SIG{__DIE__} = sub { print STDERR "tools/paths: $_[0]"; exit 3 };
+chdir(dirname($0) . '/..') or die "cannot reach the repository: $!\n";
+my $list = 'tools/allowed-paths';
+my $limit = 1024 * 1024;
+
+open(my $in, '<:raw', $list) or die "cannot read $list: $!\n";
+my @allowed;
+while (my $line = <$in>) {
+  chomp $line;
+  next if $line eq '' || $line =~ /^#/;
+  die "$list line $.: white space in a pattern\n" if $line =~ /\s/;
+  push @allowed, qr/\A(?:$line)\z/;
+}
+close($in) or die "cannot read $list: $!\n";
+die "$list has no patterns\n" unless @allowed;
+
+open(my $git, '-|', 'git', 'ls-files', '-s', '-z') or die "cannot run git: $!\n";
+my @entries = do { local $/ = "\0"; <$git> };
+close($git) or die "git ls-files failed\n";
+die "git lists no files\n" unless @entries;
+
+my $bad = 0;
+sub finding { my ($path, $why) = @_; $path =~ s/([^\x20-\x7E])/sprintf('\\x%02x', ord $1)/ge; print "$path: $why\n"; $bad = 1 }
+for my $entry (@entries) {
+  my ($mode, $path) = $entry =~ /\A(\d+) [0-9a-f]+ \d\t(.*)\0\z/s or die "cannot read git's list\n";
+  finding($path, "not admitted by $list") unless grep { $path =~ $_ } @allowed;
+  if ($mode !~ /\A100(?:644|755)\z/) { finding($path, "not an ordinary file (mode $mode)"); next }
+  my $size = -s "./$path";
+  $size = 0 if !defined $size && -e "./$path";
+  $size = 0 if defined $size && $size eq '';
+  die "cannot read the size of a tracked file: $!\n" unless defined $size;
+  finding($path, "$size bytes, over the limit of $limit") if $size > $limit;
+}
+exit 1 if $bad;
+printf "all %d tracked files are admitted\n", scalar @entries;

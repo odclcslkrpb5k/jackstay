@@ -79,7 +79,7 @@ plant_advisory_in_dependency() {
 # The same, behind a file that is not valid UTF-8 and is scanned first: a decoding scanner died
 # there, unseen, and passed everything after it.
 plant_hidden_character_after_latin1() {
-  printf 'caf\xe9\n' > aaa-latin1.txt
+  printf 'caf\xe9\n' > crates/clip/src/aaa.rs
   plant_hidden_character
 }
 
@@ -141,6 +141,36 @@ plant_codec_pin_short() {
   sed -i -E 's/(\?rev=[0-9a-f]{7})[0-9a-f]{33}#/\1#/' Cargo.lock crates/thumbnail/fuzz/Cargo.lock
 }
 
+# A file of a kind the repository does not hold, which `git add -A` would sweep in; one too large.
+plant_stray_file() {
+  printf 'notes\n' > docs/session-plan.md
+}
+plant_large_file() {
+  head -c 1048577 /dev/zero | tr '\0' '\n' > docs/ui.md
+}
+# A key on a line with a byte that is not UTF-8, in a file git takes for binary (a NUL): what a
+# scan of a diff, or in a UTF-8 locale, passes over. In two parts here, or this file would hold it.
+plant_secret_in_binary() {
+  printf '\0\xe9 KEY_AKIA%s\n' ABCDEFGHIJKLMNOP > crates/proto/fuzz/corpus/link/seed-planted
+}
+plant_secret_literal() {
+  printf '\nconst PASSWORD: &str = "%s";\n' correct-horse >> crates/proto/src/lib.rs
+}
+# As rustfmt breaks a long one: the literal on the line after its name.
+plant_secret_on_next_line() {
+  printf '\nconst ACCESS_TOKEN: &str =\n    "%s";\n' correct-horse >> crates/proto/src/lib.rs
+}
+# A lock the gate's own children inherit outlives it in any process a failed test leaves.
+plant_inherited_lock() {
+  sed -i 's/ --nonblock --close / --nonblock /' check
+}
+# Another gate at work in the copy. It keeps the lock until the container ends, so it is the last.
+plant_second_gate() {
+  mkdir -p .cache
+  flock --close .cache/check.lock sleep 3600 > /dev/null 2>&1 &
+  while flock --nonblock .cache/check.lock true; do sleep 0.1; done
+}
+
 # The plants that run tests (failing_test, empty_fuzz_corpus, empty_store_fuzz_corpus, and
 # failing_daemon_test, which runs all of them) sit at indices 10, 13, 15 and 16, so
 # `--shard K/4` gives each a shard of its own.
@@ -176,6 +206,13 @@ plants=(
   "ledger_stale_row|dependency ledger|left-pad 1\.0\.0 is not in the other graph"
   "codec_threads|codecs pinned, without threads|paranoid-jpeg is built with threads"
   "codec_pin_short|codecs pinned, without threads|not pinned to a full commit"
+  "stray_file|allowed paths|docs/session-plan.md: not admitted"
+  "large_file|allowed paths|docs/ui.md: 1048577 bytes, over the limit"
+  "secret_in_binary|secrets|seed-planted:1: AWS access key"
+  "secret_literal|secrets|crates/proto/src/lib.rs:[0-9]+: literal secret"
+  "secret_on_next_line|secrets|crates/proto/src/lib.rs:[0-9]+: literal secret"
+  "inherited_lock|one gate at a time|the lock is open in the gate itself"
+  "second_gate|one gate at a time|another ./check is running"
 )
 
 shard=""
