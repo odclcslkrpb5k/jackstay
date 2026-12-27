@@ -8,6 +8,11 @@ use crate::app::Message;
 use crate::{popup, settings};
 
 const ICON: &[u8] = include_bytes!("../../../data/icons/jackstay.svg");
+/// The same in one colour, which the panel chooses: only its opacity counts.
+const SHAPE: &[u8] = include_bytes!("../../../data/icons/jackstay-symbolic.svg");
+/// The sizes both are drawn at, in pixels: what panels' icons usually are, up to 48. The toolkit
+/// uses the smallest that fills the panel's room.
+const SIDES: [i32; 4] = [48, 32, 22, 16];
 
 /// Jackstay's icon, `side` pixels square.
 #[must_use]
@@ -25,13 +30,15 @@ pub fn tray() -> Option<Tray<Message>> {
         .item(MenuItem::new("Clear history…", Message::Popup(popup::Event::ConfirmClearHistory)))
         .separator()
         .item(MenuItem::new("Settings…", Message::Settings(settings::Event::Show)));
-    Some(
-        Tray::new("Jackstay", icon(48)?)
-            .icon(icon(32)?)
-            .icon(icon(22)?)
-            .icon(icon(16)?)
-            .tip("Clipboard history: click to show")
-            .on_click(Message::Popup(popup::Event::Show))
-            .menu(menu),
-    )
+    let mut tray = Tray::new("Jackstay", icon(SIDES[0])?)
+        .tip("Clipboard history: click to show")
+        .on_click(Message::Popup(popup::Event::Show))
+        .menu(menu);
+    for side in &SIDES[1..] {
+        tray = tray.icon(icon(*side)?);
+    }
+    for side in SIDES {
+        tray = tray.symbolic(popup::svg(SHAPE, side)?);
+    }
+    Some(tray)
 }

@@ -55,9 +55,10 @@ workspace_lints_opt_in() {
   return "$missing"
 }
 
-# The family's codecs and toolkit come from git (docs/family.md, slices 4 and 5): in every lockfile,
-# each repository from one full commit, named in the manifest, so neither a branch, a tag nor a
-# short hash can move what is built, and the toolkit's codecs are ours, not a second copy.
+# The family's codecs and toolkit, and the D-Bus client the toolkit brings, come from git
+# (docs/family.md, slices 4 and 5): in every lockfile, each repository from one full commit, named
+# in a manifest, so neither a branch, a tag nor a short hash can move what is built, and the
+# toolkit's codecs are ours, not a second copy.
 # And paranoid-jpeg without its `threads`: the thumbnail helper's filter kills one that starts a
 # thread, which no test of ours would see unless its image were large enough for them.
 family_pinned() {
@@ -66,8 +67,8 @@ family_pinned() {
   [[ -n "$list" ]] || { printf 'no lockfiles found\n'; return 1; }
   mapfile -t locks <<<"$list"
   # Each package is a paragraph; one from anywhere but its repository would escape the rest.
-  if perl -00 -ne 'next unless /^name = "paranoid-(ui)?/m;
-      my $from = $1 ? "paranoid-ui" : "paranoid-codecs";
+  if perl -00 -ne 'next unless /^name = "paranoid-(ui|dbus)?/m;
+      my $from = $1 ? "paranoid-$1" : "paranoid-codecs";
       print "$ARGV: $_" unless m{^source = "git\+https://github\.com/odclcslkrpb5k/$from\?}m' \
       "${locks[@]}" | grep .; then
     printf 'a crate of the family is not from its git repository\n'

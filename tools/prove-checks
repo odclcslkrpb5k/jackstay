@@ -140,6 +140,10 @@ plant_codec_pin_short() {
   sed -i -E 's/^(paranoid-.*rev = "[0-9a-f]{7})[0-9a-f]{33}"/\1"/' Cargo.toml
   sed -i -E 's/(\?rev=[0-9a-f]{7})[0-9a-f]{33}#/\1#/' Cargo.lock crates/thumbnail/fuzz/Cargo.lock
 }
+# A crate of the family from someone else's repository of the same name.
+plant_family_from_elsewhere() {
+  sed -i -E 's/odclcslkrpb5k(\/paranoid-dbus\?)/someone-else\1/' Cargo.lock
+}
 # One lockfile's codecs at another commit than the rest's, as when the toolkit moves its pin alone.
 plant_codec_second_commit() {
   local other=0123456789abcdef0123456789abcdef01234567
@@ -213,6 +217,7 @@ plants=(
   "codec_threads|family pinned, codecs without threads|paranoid-jpeg is built with threads"
   "codec_second_commit|family pinned, codecs without threads|paranoid-codecs is pinned to different commits"
   "codec_pin_short|family pinned, codecs without threads|not pinned to a full commit"
+  "family_from_elsewhere|family pinned, codecs without threads|a crate of the family is not from its git repository"
   "stray_file|allowed paths|docs/session-plan.md: not admitted"
   "large_file|allowed paths|docs/ui.md: 1048577 bytes, over the limit"
   "secret_in_binary|secrets|seed-planted:1: AWS access key"

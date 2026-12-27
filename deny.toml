@@ -20,9 +20,10 @@ wildcards = "deny"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# The family's codecs and toolkit, each pinned to a full commit (the gate's "family pinned" step).
+# The family's codecs, toolkit and D-Bus client, each pinned to a full commit (the gate's "family pinned" step).
 allow-git = [
   "https://github.com/odclcslkrpb5k/paranoid-codecs",
+  "https://github.com/odclcslkrpb5k/paranoid-dbus",
   "https://github.com/odclcslkrpb5k/paranoid-ui",
 ]
 

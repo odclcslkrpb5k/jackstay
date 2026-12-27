@@ -105,9 +105,14 @@ whose default is Cancel (the popup's second press cannot work from a menu), and 
 
 - The toolkit docks the icon, waits for a panel while there is none, and docks again after one
   restarts. It draws the menu too, so the menu looks like the popup, not like the panel.
-- The picture is `data/icons/jackstay.svg`, built into the program and drawn at 48, 32, 22 and 16
-  pixels; the smallest that fills the panel's room is used. Nothing is looked up in an icon theme,
-  and no session bus is needed.
+- The icon is `data/icons/jackstay-symbolic.svg` in one colour, the one the panel names for its icons
+  (`_NET_SYSTEM_TRAY_COLORS`): dark on a light panel, light on a dark one. For a panel that names
+  none it is `jackstay.svg`, in full colour. Both are built into the program and drawn at 48, 32, 22
+  and 16 pixels; the smallest that fills the panel's room is used. Nothing is looked up in an icon
+  theme, and no session bus is needed.
+- Xfce's panel (4.18 and 4.20, from its source) names its colour when it starts and when it is turned,
+  not when its theme changes. After a change from a light panel to a dark one, `xfce4-panel -r`
+  brings the icon's colour up to date. The panel's "Request symbolic icons" does not reach XEMBED icons.
 - The panel lists it by the program's name among its legacy items (Panel Preferences, Status Tray
   Plugin), where it can be hidden.
 - Until 2026-12-26 it was a StatusNotifierItem on the session bus, with its icon found by name in

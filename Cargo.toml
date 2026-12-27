@@ -24,14 +24,14 @@ dbg_macro = "deny"
 [workspace.dependencies]
 # The family's codecs, one full commit for all, moved by reading their diff (docs/family.md).
 # Never paranoid-jpeg's `threads`: the thumbnail helper may not create one. The gate checks both.
-paranoid-bmp = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
-paranoid-gif = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
-paranoid-jpeg = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
-paranoid-pixels = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
-paranoid-png = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
-paranoid-webp = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "d8d6697a38812de82b272b916b066b90de6f6a3d" }
+paranoid-bmp = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
+paranoid-gif = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
+paranoid-jpeg = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
+paranoid-pixels = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
+paranoid-png = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
+paranoid-webp = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-codecs", rev = "25079f94a9bb3c70c3bc21ff2695e0fcd61931b6" }
 # The toolkit of jackstay-ui. It pins the codecs too: at the same commit, or there would be two.
-paranoid-ui = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "a5ac36f99055a7025d3eb583b7b1db30a1f817b5" }
+paranoid-ui = { version = "=0.1.0", git = "https://github.com/odclcslkrpb5k/paranoid-ui", rev = "7bfaf8d1bbc0938bba41b73f391f900916f1d2d5" }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 
 # Unoptimised, these take a second for 15 MB, and tests hash hundreds.

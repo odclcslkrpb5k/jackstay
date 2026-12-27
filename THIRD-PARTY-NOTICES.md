@@ -25,6 +25,7 @@ own licences. The C library is linked dynamically from the system and is not dis
 | mio | 1.2.4 | MIT |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 |
 | paranoid-bmp | 0.1.0 | MIT |
+| paranoid-dbus | 0.1.0 | MIT |
 | paranoid-font | 0.1.0 | MIT |
 | paranoid-gif | 0.1.0 | MIT |
 | paranoid-inflate | 0.1.0 | MIT |
@@ -1924,7 +1925,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### paranoid-bmp 0.1.0 (LICENSE), paranoid-font 0.1.0 (LICENSE), paranoid-gif 0.1.0 (LICENSE), paranoid-inflate 0.1.0 (LICENSE), paranoid-jpeg 0.1.0 (LICENSE), paranoid-lzw 0.1.0 (LICENSE), paranoid-pixels 0.1.0 (LICENSE), paranoid-png 0.1.0 (LICENSE), paranoid-svg 0.1.0 (LICENSE), paranoid-ui 0.1.0 (LICENSE), paranoid-ui-base 0.1.0 (LICENSE), paranoid-ui-image 0.1.0 (LICENSE), paranoid-ui-text 0.1.0 (LICENSE), paranoid-ui-x11 0.1.0 (LICENSE), paranoid-unicode 0.1.0 (LICENSE), paranoid-vector 0.1.0 (LICENSE), paranoid-webp 0.1.0 (LICENSE), paranoid-xml 0.1.0 (LICENSE)
+### paranoid-bmp 0.1.0 (LICENSE), paranoid-dbus 0.1.0 (LICENSE), paranoid-font 0.1.0 (LICENSE), paranoid-gif 0.1.0 (LICENSE), paranoid-inflate 0.1.0 (LICENSE), paranoid-jpeg 0.1.0 (LICENSE), paranoid-lzw 0.1.0 (LICENSE), paranoid-pixels 0.1.0 (LICENSE), paranoid-png 0.1.0 (LICENSE), paranoid-svg 0.1.0 (LICENSE), paranoid-ui 0.1.0 (LICENSE), paranoid-ui-base 0.1.0 (LICENSE), paranoid-ui-image 0.1.0 (LICENSE), paranoid-ui-text 0.1.0 (LICENSE), paranoid-ui-x11 0.1.0 (LICENSE), paranoid-unicode 0.1.0 (LICENSE), paranoid-vector 0.1.0 (LICENSE), paranoid-webp 0.1.0 (LICENSE), paranoid-xml 0.1.0 (LICENSE)
 
 ```text
 MIT License
@@ -1995,6 +1996,28 @@ continues:
 > CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 > OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 > OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+`paranoid-brotli` holds the static dictionary of RFC 7932, which is google/brotli's:
+
+> Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in
+> all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+> THE SOFTWARE.
 
 ## Test fixtures
 

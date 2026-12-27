@@ -10,8 +10,8 @@ use support::*;
 use x11rb::connection::Connection as _;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
-    ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask,
-    ImageFormat, WindowClass,
+    AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux,
+    EventMask, ImageFormat, PropMode, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -30,6 +30,11 @@ struct Panel {
 
 impl Panel {
     fn start(x: &Xvfb) -> Self {
+        Self::start_with(x, None)
+    }
+
+    /// With the colour it wants for its icons, if it names one.
+    fn start_with(x: &Xvfb, ink: Option<[u8; 3]>) -> Self {
         let (conn, screen) = ok(RustConnection::connect(Some(&x.display)));
         let screen = conn.setup().roots[screen].clone();
         let window = ok(conn.generate_id());
@@ -55,6 +60,9 @@ impl Panel {
         .check());
         ok(conn.map_window(window));
         let panel = Panel { x: conn, root: screen.root, window };
+        if let Some(ink) = ink {
+            panel.name_colour(ink);
+        }
         let selection = panel.atom("_NET_SYSTEM_TRAY_S0");
         ok(panel.x.set_selection_owner(window, selection, 0u32));
         let news = [0, selection, window, 0, 0];
@@ -66,6 +74,16 @@ impl Panel {
 
     fn atom(&self, name: &str) -> u32 {
         ok(ok(self.x.intern_atom(false, name.as_bytes())).reply()).atom
+    }
+
+    /// Says which colour icons are to have, as Xfce's panel does: red, green and blue in 16 bits,
+    /// for the foreground, errors, warnings and success.
+    fn name_colour(&self, ink: [u8; 3]) {
+        let ink = ink.map(|part| u32::from(part) * 257);
+        let all = [ink; 4].concat();
+        let name = self.atom("_NET_SYSTEM_TRAY_COLORS");
+        let (replace, kind) = (PropMode::REPLACE, AtomEnum::CARDINAL);
+        ok(ok(self.x.change_property32(replace, self.window, name, kind, &all)).check());
     }
 
     /// Waits for an icon to ask for a place, and gives it the whole panel.
@@ -98,14 +116,33 @@ impl Panel {
         ok(ok(self.x.send_event(false, window, EventMask::NO_EVENT, close)).check());
     }
 
-    /// How many different colours the icon shows.
-    fn colours(&self, icon: u32) -> usize {
+    /// The different colours the icon shows: blue, green, red and a byte that says nothing.
+    fn pixels(&self, icon: u32) -> Vec<[u8; 4]> {
         let image = self.x.get_image(ImageFormat::Z_PIXMAP, icon, 0, 0, SIDE, SIDE, !0);
         let image = ok(ok(image).reply());
         let mut pixels = image.data.as_chunks::<4>().0.to_vec();
         pixels.sort_unstable();
         pixels.dedup();
-        pixels.len()
+        pixels
+    }
+
+    /// How many different colours the icon shows.
+    fn colours(&self, icon: u32) -> usize {
+        self.pixels(icon).len()
+    }
+
+    /// Whether the icon is drawn in `ink` alone, on the panel's white. Each part of `ink` is 0 or
+    /// 255: where it is 255 the mix with white is too, and the others are as light as each other.
+    fn is_drawn_in(&self, icon: u32, ink: [u8; 3]) -> bool {
+        let pixels = self.pixels(icon);
+        let mixed = |&[b, g, r, _]: &[u8; 4]| {
+            let parts = [r, g, b].into_iter().zip(ink);
+            let (full, others): (Vec<_>, Vec<_>) = parts.partition(|(_, ink)| *ink == 255);
+            full.iter().all(|(part, _)| *part == 255)
+                && others.iter().all(|(part, _)| *part == others[0].0)
+        };
+        let [red, green, blue] = ink;
+        pixels.iter().all(mixed) && pixels.iter().any(|p| p[..3] == [blue, green, red])
     }
 }
 
@@ -194,6 +231,29 @@ fn it_docks_again_when_the_panel_restarts() {
     let t = Tray { ui, panel };
     t.click("1");
     eventually("the popup", || t.ui.visible());
+}
+
+/// A panel that names a colour gets the one-colour icon in it, at once and when it changes; one that
+/// takes its word back gets the picture in its own colours.
+#[test]
+fn it_is_drawn_in_the_panels_colour() {
+    const BLUE: [u8; 3] = [0, 0, 255];
+    const YELLOW: [u8; 3] = [255, 255, 0];
+    let ui = start("colour");
+    let panel = Panel::start_with(&ui.x, Some(BLUE));
+    let icon = panel.dock();
+    eventually("the icon in blue", || panel.is_drawn_in(icon, BLUE));
+    panel.name_colour(YELLOW);
+    eventually("the icon in yellow", || panel.is_drawn_in(icon, YELLOW));
+    let name = panel.atom("_NET_SYSTEM_TRAY_COLORS");
+    ok(ok(panel.x.delete_property(panel.window, name)).check());
+    eventually("the icon in its own colours", || {
+        // The clipboard's orange (#e25b1f): far more red than blue, which the one-colour picture
+        // has only in a colour like yellow, ruled out below. A third of the range is well under the
+        // orange's own 195, for the blending.
+        panel.pixels(icon).iter().any(|&[b, _, r, _]| r > b.saturating_add(85))
+            && !panel.is_drawn_in(icon, YELLOW)
+    });
 }
 
 /// `start` waits only for the UI's socket: there is no panel at all here.
