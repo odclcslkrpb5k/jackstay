@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use jackstay_clip::{
     Content, Entry, EntryId, Format, History, Kept, Limits, NotKept, Origin, Remote, Source,
@@ -453,20 +453,53 @@ fn newest_text(dir: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(e.content().kept("UTF8_STRING")?.bytes()).into_owned())
 }
 
+/// When the file at `path` was last written, once it is there and that is not `before`. By the
+/// files' own times and not by sleeping: a save waits for the disk several times, and beside other
+/// work writing to it that took longer than the 300 ms this once allowed (2026-12-26).
+fn written(path: &Path, before: Option<SystemTime>) -> SystemTime {
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Ok(at) = fs::metadata(path).and_then(|m| m.modified())
+            && Some(at) != before
+        {
+            return at;
+        }
+        assert!(Instant::now() < until, "{} is not written", path.display());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn ordinary_saves_wait_out_the_second_and_only_the_latest_is_written() {
+    /// The least there is between two saves, less the coarseness of files' times (up to 10 ms).
+    const APART: Duration = Duration::from_millis(990);
     let dir = state_dir();
     let t = start(&dir);
+    let sent = SystemTime::now();
     save(&t, &history(&[("first", None)]), false, None);
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(newest_text(&dir).as_deref(), Some("first"), "the first is written at once");
+    let first = written(&dir.join("index"), None);
+    // The blob is what a save writes first, before it waits for the disk.
+    let blob = written(&dir.join("blobs").join(BlobHash::of(b"first").hex()), None);
+    let took = blob.duration_since(sent).unwrap_or_default();
+    assert!(took < APART, "the first is written at once, not after {took:?}");
+    assert_eq!(newest_text(&dir).as_deref(), Some("first"));
     save(&t, &history(&[("second", None)]), false, None);
     save(&t, &history(&[("third", None)]), false, None);
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(newest_text(&dir).as_deref(), Some("first"), "the next waits out the second");
-    std::thread::sleep(Duration::from_millis(1_200));
+    let next = written(&dir.join("index"), Some(first));
+    let apart = ok(next.duration_since(first));
+    assert!(apart >= APART, "the next waits out the second: {apart:?}");
     assert_eq!(newest_text(&dir).as_deref(), Some("third"));
     assert!(!has_blob(&dir, b"second"), "a snapshot overtaken while waiting is never written");
+    // One that is answered, and so never waits, to know when a save is done: the second runs
+    // from there.
+    save(&t, &history(&[("answered", None)]), false, Some(1));
+    let reply = ok(t.replies.recv_timeout(Duration::from_secs(30)));
+    assert_eq!(reply, Reply::Done { ack: 1, result: Ok(()) });
+    let done = SystemTime::now();
+    save(&t, &history(&[("last", None)]), false, None);
+    let blob = written(&dir.join("blobs").join(BlobHash::of(b"last").hex()), None);
+    let took = blob.duration_since(done).unwrap_or_default();
+    assert!(took < 2 * APART, "and no longer than that: {took:?}");
     ok(t.requests.send(Request::Stop));
     ok(t.thread.join().map_err(|_| "panicked"));
 }

@@ -707,8 +707,10 @@ fn a_refused_paste_opens_no_viewer() {
     ui.popup();
     ui.keys(&["Down", "shift+Return"]);
     eventually("the paste asked", || !daemon.changes().is_empty());
+    // It lists again before it opens again, and has closed by then.
+    eventually("the list asked again", || daemon.lists() == 2);
+    eventually("the popup again, to say why", || ui.visible());
     std::thread::sleep(Duration::from_millis(300));
-    assert!(ui.visible(), "opened again to say why");
     assert_eq!(ran(&root), None);
 }
 

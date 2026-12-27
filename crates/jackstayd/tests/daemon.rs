@@ -487,8 +487,10 @@ fn an_import_is_saved_without_waiting_for_a_stop() {
         ask(&home, Request::ImportClipman { remove: false }),
         Response::Imported { added: 1, skipped: 0 }
     );
-    // Past the ordinary save's wait; then killed, so only what was saved by now survives.
-    std::thread::sleep(Duration::from_secs(2));
+    // Killed once the index on disk has an entry, so only what was saved without a stop survives.
+    let index = home.state().join("index");
+    let saved = || std::fs::read_to_string(&index).is_ok_and(|text| text.contains("\nentry "));
+    eventually("the import on disk", saved);
     drop(d);
     let d = Daemon::start(&x, &home);
     assert_eq!(previews(&home), ["later"]);

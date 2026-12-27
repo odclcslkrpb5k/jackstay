@@ -18,26 +18,14 @@ use jackstay_net::{
 use jackstay_proto::link::Message;
 use jackstay_proto::sharing::{Announce, Name, Target};
 
+#[path = "support/ports.rs"]
+mod ports;
+
+use ports::ports;
+
 #[track_caller]
 fn ok<T, E: std::fmt::Display>(r: Result<T, E>) -> T {
     r.unwrap_or_else(|e| panic!("{e}"))
-}
-
-/// A port with the next one also free, from a range of this process's own.
-fn ports() -> u16 {
-    const SPAN: u32 = 300;
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let base = 15_000 + (std::process::id() % 150) * SPAN;
-    loop {
-        let n = NEXT.fetch_add(2, Ordering::Relaxed);
-        assert!(n < SPAN, "this process's ports are used up");
-        let port = u16::try_from(base + n).unwrap_or_else(|e| panic!("{e}"));
-        if UdpSocket::bind(("0.0.0.0", port)).is_ok()
-            && UdpSocket::bind(("0.0.0.0", port + 1)).is_ok()
-        {
-            return port;
-        }
-    }
 }
 
 fn address(port: u16) -> Address {

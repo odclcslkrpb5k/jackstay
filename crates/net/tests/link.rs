@@ -16,30 +16,16 @@ use jackstay_net::{
 };
 use jackstay_proto::link::{Message, Side};
 
+#[path = "support/ports.rs"]
+mod ports;
+
+use ports::{ports, taken};
+
 const CHILD: &str = "JACKSTAY_NET_CHILD";
 
 #[track_caller]
 fn ok<T, E: std::fmt::Display>(r: Result<T, E>) -> T {
     r.unwrap_or_else(|e| panic!("{e}"))
-}
-
-/// A port with the next one also free, for a machine's main and pairing endpoints: from a range
-/// of this process's own, so parallel tests and test binaries do not hand out the same port.
-fn ports() -> u16 {
-    const SPAN: u32 = 300;
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let base = 15_000 + (std::process::id() % 150) * SPAN;
-    loop {
-        // Never reused within the process: a port handed out may not be bound yet.
-        let n = NEXT.fetch_add(2, Ordering::Relaxed);
-        assert!(n < SPAN, "this process's ports are used up");
-        let port = u16::try_from(base + n).unwrap_or_else(|e| panic!("{e}"));
-        if UdpSocket::bind(("0.0.0.0", port)).is_ok()
-            && UdpSocket::bind(("0.0.0.0", port + 1)).is_ok()
-        {
-            return port;
-        }
-    }
 }
 
 struct Machine {
@@ -805,7 +791,7 @@ fn a_session_ticket_does_not_bring_an_unpaired_machine_back() {
     let client = ticket_keeper(&a.dir);
     let rt = ok(tokio::runtime::Builder::new_current_thread().enable_all().build());
     let server = std::net::SocketAddr::from(([127, 0, 0, 1], b.port));
-    let dial = |client: &quinn::ClientConfig| {
+    let dial = |client: &quinn::ClientConfig, patience: Duration| {
         rt.block_on(async {
             let endpoint = ok(quinn::Endpoint::client(
                 "127.0.0.1:0".parse().unwrap_or_else(|e| panic!("{e}")),
@@ -814,19 +800,20 @@ fn a_session_ticket_does_not_bring_an_unpaired_machine_back() {
                 .await
                 .map_err(|e| e.to_string())?;
             // A client finishes its side of the handshake before the server's refusal arrives;
-            // and any ticket arrives after it. Wait for both.
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            if let Some(e) = c.close_reason() {
+            // and any ticket arrives after it. Wait for either.
+            if let Ok(e) = tokio::time::timeout(patience, c.closed()).await {
                 return Err(e.to_string());
             }
             c.close(0u32.into(), b"");
             Ok(())
         })
     };
-    assert_eq!(dial(&client), Ok(()), "paired: a full handshake succeeds");
+    // The server sends none; if it did, one would normally be here well within this.
+    let ticket = Duration::from_millis(200);
+    assert_eq!(dial(&client, ticket), Ok(()), "paired: a full handshake succeeds");
     lb.handle.unpair(a.key);
     lb.wait(SOON, "unpaired", |e| matches!(e, Event::Unpaired { .. }).then_some(()));
-    let again = dial(&client);
+    let again = dial(&client, SOON);
     assert!(again.as_ref().is_err_and(|e| e.contains("48")), "unpaired: {again:?}");
 }
 
@@ -1264,5 +1251,17 @@ fn input_sent_as_soon_as_a_session_is_kept_arrives() {
             Input::Message { message: Message::Exit { span }, .. } => break assert_eq!(span, 9),
             other => panic!("{other:?}"),
         }
+    }
+}
+
+/// What `ports` goes by: a port in use shows, whichever kind of address it is bound to (IPv6 where
+/// the machine has it).
+#[test]
+fn a_port_in_use_is_known_to_be() {
+    let four = ["127.0.0.1:0", "0.0.0.0:0"].map(|any| ok(UdpSocket::bind(any)));
+    let six = UdpSocket::bind("[::1]:0").ok();
+    let taken = taken();
+    for socket in four.into_iter().chain(six) {
+        assert!(taken.contains(&ok(socket.local_addr()).port()), "{socket:?}");
     }
 }
